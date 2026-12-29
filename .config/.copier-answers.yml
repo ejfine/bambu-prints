@@ -7,7 +7,7 @@ is_open_source: true
 measure_python_subprocess_coverage: false
 pull_from_ecr: false
 python_package_registry: PyPI
-python_version: 3.13.9
+python_version: 3.13.18
 repo_name: bambu-prints
 repo_names_for_codespaces_read_permissions: ''
 repo_org_name: ejfine

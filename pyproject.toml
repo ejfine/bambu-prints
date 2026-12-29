@@ -10,7 +10,7 @@ name = "bambu-prints"
 version = "0.1.0"
 description = "3D printing models and settings for my Bambu printer"
 readme = "README.md"
-requires-python = ">=3.13.9"
+requires-python = ">=3.13.18"
 dependencies = [
 
 ]
