@@ -1,6 +1,49 @@
+# Project Purpose
+
+This repository is a toolkit for designing 3D-printable models for one specific printer, a Bambu Lab P2S. It holds
+whatever helps a person and an AI agent get from an idea to a good print: Claude skills, 3D tooling installed in the
+devcontainer, Python scripts, and the models and print settings themselves.
+
+The typical job is something fun for young children, such as a toy, so safety, sturdiness and looks all matter.
+Functional household parts (e.g. a bracket sized to fit an existing object) come up occasionally.
+
+# Target Printer
+
+Design for this printer unless the user says otherwise:
+
+- Bambu Lab P2S, enclosed, with an AMS holding up to four spools
+- Build volume: 256 x 256 x 256 mm. Split larger parts and design the joints.
+- Nozzle: 0.4 mm hardened steel, 300 °C max
+- Bed: 110 °C max. The chamber is not actively heated.
+- Slicer: Bambu Studio. The user slices and starts prints; the devcontainer should be assumed to have no connection to
+  the printer.
+
+Ask which filament is loaded instead of assuming. PLA softens easily in heat, so don't use it for parts near a heat
+source.
+
+# Designing Models
+
+- Never guess a dimension that has to fit something real. Ask the user to measure it, and say exactly where to measure
+  from and to.
+- Model in millimeters. The user often measures in inches, so show both when confirming dimensions.
+- Keep critical dimensions and clearances as named parameters, so a part can be adjusted after a test print.
+- For a tight fit, suggest printing a small test piece before the full part.
+- Assume young children will handle every print. Round edges and corners, avoid thin features that could snap off, and
+  flag tipping and small parts that are a choking hazard. Don't design in loose magnets, which are dangerous if
+  swallowed.
+
 # Project Structure
 
-This is a general-purpose repository. Python scripts live in `src/`.
+- `src/`: Python scripts
+- `.claude/skills/`: Claude skills. Most come from the upstream template; check `.config/.copier-managed-files.json`
+  before editing one.
+- `.devcontainer/`: where 3D tooling gets installed
+
+No CAD tooling has been chosen yet. Check what is installed before relying on it, and update this file when a tool or a
+directory for models is added.
+
+This repository is meant to be open source. Keep personal details (names, location, photos, home layout) out of
+committed files.
 
 <!--
 ============== WARNING ==============================================================================
