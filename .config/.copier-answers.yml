@@ -1,0 +1,15 @@
+# Changes here will be overwritten by Copier
+_commit: v0.0.1
+_src_path: gh:LabAutomationAndScreening/copier-generic-project.git
+description: 3D printing models and settings for my Bambu printer
+install_claude_cli: true
+is_open_source: false
+measure_python_subprocess_coverage: false
+pull_from_ecr: false
+python_package_registry: PyPI
+python_version: 3.13.9
+repo_name: bambu-prints
+repo_names_for_codespaces_read_permissions: ''
+repo_org_name: ejfine
+ssh_port_number: 25035
+
