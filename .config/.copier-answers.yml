@@ -3,7 +3,7 @@ _commit: v0.0.1
 _src_path: gh:LabAutomationAndScreening/copier-generic-project.git
 description: 3D printing models and settings for my Bambu printer
 install_claude_cli: true
-is_open_source: false
+is_open_source: true
 measure_python_subprocess_coverage: false
 pull_from_ecr: false
 python_package_registry: PyPI
