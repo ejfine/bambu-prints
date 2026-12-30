@@ -154,6 +154,25 @@ jobs:
 
       - uses: ./.github/actions/confirm-git-tree-clean
 
+  preview:
+    needs:
+      - changes
+      - check-skip-duplicate
+    if: needs.check-skip-duplicate.outputs.should-run == 'true' && fromJSON(needs.changes.outputs.classes).preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the devcontainer's OpenGL libraries on plain Ubuntu
+        run: docker build --progress=plain --target opengl-check --tag opengl-check .devcontainer
+
+      - name: Draw a part with them
+        run: docker run --rm --volume "$PWD:/repo:ro" --workdir /repo opengl-check uv run --locked pytest tests/integration --no-cov --override-ini=log_file=/tmp/pytest.log
+
   slicer:
     needs:
       - changes
@@ -183,6 +202,7 @@ jobs:
       - changes
       - confirm-on-tagged-copier-template
       - pre-commit
+      - preview
       - slicer
       - test
     permissions:

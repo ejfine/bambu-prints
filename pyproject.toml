@@ -42,6 +42,16 @@ package = false
 source_roots = ["src", "."]
 exclude = [".venv", "**/__pycache__", "**/*.egg-info", "mutants"]
 
+# Packages that src/ needs without importing them, which tach would otherwise report as unused
+[tool.tach.external]
+exclude = [
+    "build123d", # models are designed with it, and none is in the repository yet
+    "lxml", # trimesh loads it by itself, to read 3MF files
+    "manifold3d", # trimesh loads it by itself, to cut and join meshes
+    "networkx", # trimesh loads it by itself, to read 3MF files
+    "numpy", # for editing meshes, which no script does yet
+]
+
 # Never import from a conftest.py (https://docs.pytest.org/en/stable/how-to/writing_plugins.html#conftest-py-local-per-directory-plugins);
 # put shared helpers in a regular module instead. Declaring `tests` as a module is what makes tach check the tests'
 # imports at all; a file outside every module is never checked.

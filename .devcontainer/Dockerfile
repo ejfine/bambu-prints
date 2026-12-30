@@ -7,8 +7,13 @@
 # =====================================================================================================
 # The OpenGL libraries and Bambu Studio's libraries come from Ubuntu's package archive as it was at this time, so that every
 # build gets the same versions. Pinning each version instead would fail the build as soon as Ubuntu replaced one of them.
-# Security updates arrive only when this changes. Keep it later than the release of the devcontainer's base image.
-# After changing it, render a preview image: CI slices a model with the new versions, but does not test OpenGL.
+# Security updates arrive only when this changes. To change it:
+# 1. Pick a time that has passed, but is later than the release of the devcontainer's base image. Older libraries could clash
+#    with the ones already in that image.
+# 2. Rebuild the devcontainer before merging, because CI installs the libraries on plain Ubuntu, not on that base image. If
+#    the build fails, put the old time back.
+# 3. Open a pull request, and check that its slicer and preview jobs ran and passed. They slice a model and draw a part.
+# Do the same without step 1 after changing the base image.
 ARG UBUNTU_SNAPSHOT=20261230T000000Z
 
 # Bambu Studio, used only for its command line, which slices models. Its AppImage is unpacked because running one directly needs FUSE.
@@ -48,6 +53,20 @@ COPY --from=bambu-studio /opt/bambustudio /opt/bambustudio
 COPY --chmod=755 bambu-studio/bambu_studio_cli.py /usr/local/bin/bambu-studio-cli
 ENV BAMBU_STUDIO_DIR=/opt/bambustudio
 RUN python3 /tmp/check_slicing.py
+
+# Only CI builds this stage, to find out whether OpenGL can still draw a preview before a change is merged. The tests and the
+# Python libraries they need are not part of it, because they are outside the folder that this file can copy from.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS opengl-check
+ARG UBUNTU_SNAPSHOT
+# hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them, except ca-certificates, which the snapshot server's HTTPS needs first
+RUN apt-get update -y && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
+    && apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends libegl1 libgl1 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /usr/local/bin/uv
+# outside the repository, so that the repository can be mounted read-only
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 
 # base image tags available at https://mcr.microsoft.com/v2/devcontainers/universal/tags/list
 # The digest must change with the tag; copier-base-template's `python3 src/copier_base_template/copier_tasks/pin_image_digests.py lookup IMAGE:TAG` finds it
