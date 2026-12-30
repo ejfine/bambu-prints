@@ -5,9 +5,10 @@
 # You are welcome to make changes to this file in your repo if they are custom to your project,
 # but if the change should be shared with other projects, please backport it to the template repo.
 # =====================================================================================================
-# Bambu Studio's libraries come from Ubuntu's package archive as it was at this time, so that every build gets the versions
-# that CI sliced a model with. Pinning each version instead would fail the build as soon as Ubuntu replaced one of them.
+# The OpenGL libraries and Bambu Studio's libraries come from Ubuntu's package archive as it was at this time, so that every
+# build gets the same versions. Pinning each version instead would fail the build as soon as Ubuntu replaced one of them.
 # Security updates arrive only when this changes. Keep it later than the release of the devcontainer's base image.
+# After changing it, render a preview image: CI slices a model with the new versions, but does not test OpenGL.
 ARG UBUNTU_SNAPSHOT=20261230T000000Z
 
 # Bambu Studio, used only for its command line, which slices models. Its AppImage is unpacked because running one directly needs FUSE.
@@ -62,15 +63,15 @@ RUN apt-get update -y && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # OpenGL libraries: build123d fails to import without them, and PyVista needs them to render images without a display
-RUN apt-get update -y && apt-get install -y --no-install-recommends \
-    "libgl1=$(apt-cache madison libgl1 | awk '{print $3}' | grep '^1.7' | head -n 1)" \
-    "libegl1=$(apt-cache madison libegl1 | awk '{print $3}' | grep '^1.7' | head -n 1)" \
+ARG UBUNTU_SNAPSHOT
+# hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them
+RUN apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
+    && apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends libegl1 libgl1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 # Libraries that Bambu Studio links to. libosmesa6 and weston are only for the thumbnails in sliced files.
 COPY bambu-studio/runtime-packages.txt /tmp/runtime-packages.txt
-ARG UBUNTU_SNAPSHOT
 # hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them
 RUN apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
     && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends \
