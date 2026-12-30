@@ -30,3 +30,16 @@ code:
   - '!.devcontainer/on-create-command-boilerplate.sh'
   - '!.devcontainer/post-start-command.sh'
   - '!.devcontainer/windows-host-helper.sh'
+
+# Gates the slicer job
+slicer:
+  - '.devcontainer/Dockerfile'
+  - '.devcontainer/bambu-studio/**'
+
+# Gates no job. It claims Python code that the slicer does not use, so that changing it does not run the slicer job.
+python:
+  - 'src/**'
+  - 'tests/**'
+  - 'pyproject.toml'
+  - 'pytest.ini'
+  - 'uv.lock'
