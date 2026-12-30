@@ -18,6 +18,13 @@ RUN apt-get update -y && apt-get install -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# OpenGL libraries: build123d fails to import without them, and PyVista needs them to render images without a display
+RUN apt-get update -y && apt-get install -y --no-install-recommends \
+    "libgl1=$(apt-cache madison libgl1 | awk '{print $3}' | grep '^1.7' | head -n 1)" \
+    "libegl1=$(apt-cache madison libegl1 | awk '{print $3}' | grep '^1.7' | head -n 1)" \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # Create the venv folder and set permissions for anyone to modify---this is necessary to be able to break out the venv folder as a separate docker volume for better performance on Windows hosts
 ARG REPO_NAME=copier-base-template
 ENV VENV_PATH=/workspaces/${REPO_NAME}/.venv
