@@ -31,14 +31,6 @@ code:
   - '!.devcontainer/post-start-command.sh'
   - '!.devcontainer/windows-host-helper.sh'
 
-# Gates the preview job
-preview:
-  - '.devcontainer/Dockerfile'
-  - 'src/render_preview.py'
-  - 'tests/integration/**'
-  - 'pyproject.toml'
-  - 'uv.lock'
-
 # Gates the slicer job
 slicer:
   - '.devcontainer/Dockerfile'

@@ -12,7 +12,7 @@
 #    with the ones already in that image.
 # 2. Rebuild the devcontainer before merging, because CI installs the libraries on plain Ubuntu, not on that base image. If
 #    the build fails, put the old time back.
-# 3. Open a pull request, and check that its slicer and preview jobs ran and passed. They slice a model and draw a part.
+# 3. Open a pull request, and check that its slicer and test jobs ran and passed. They slice a model and draw previews.
 # Do the same without step 1 after changing the base image.
 ARG UBUNTU_SNAPSHOT=20261230T000000Z
 
@@ -54,8 +54,8 @@ COPY --chmod=755 bambu-studio/bambu_studio_cli.py /usr/local/bin/bambu-studio-cl
 ENV BAMBU_STUDIO_DIR=/opt/bambustudio
 RUN python3 /tmp/check_slicing.py
 
-# Only CI builds this stage, to find out whether OpenGL can still draw a preview before a change is merged. The tests and the
-# Python libraries they need are not part of it, because they are outside the folder that this file can copy from.
+# Only CI builds this stage, to run the unit tests, some of which draw previews. The tests and the Python libraries they need
+# are not part of it, because they are outside the folder that this file can copy from.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS opengl-check
 ARG UBUNTU_SNAPSHOT
 # hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them, except ca-certificates, which the snapshot server's HTTPS needs first
@@ -65,7 +65,7 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends ca-certifica
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /usr/local/bin/uv
-# outside the repository, so that the repository can be mounted read-only
+# outside the repository, which is mounted from outside the container
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 
 # base image tags available at https://mcr.microsoft.com/v2/devcontainers/universal/tags/list
