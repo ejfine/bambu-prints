@@ -5,6 +5,41 @@
 # You are welcome to make changes to this file in your repo if they are custom to your project,
 # but if the change should be shared with other projects, please backport it to the template repo.
 # =====================================================================================================
+# Bambu Studio, used only for its command line, which slices models. Its AppImage is unpacked because running one directly needs FUSE.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS bambu-studio
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG BAMBU_STUDIO_TAG=v02.09.02.65
+ARG BAMBU_STUDIO_APPIMAGE=BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage
+ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c
+# hadolint ignore=DL3008 # these build tools are not part of the final image
+RUN apt-get update -y && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev python3 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt
+RUN curl -fsSL -o bambu.AppImage "https://github.com/bambulab/BambuStudio/releases/download/${BAMBU_STUDIO_TAG}/${BAMBU_STUDIO_APPIMAGE}" \
+    && echo "${BAMBU_STUDIO_SHA256}  bambu.AppImage" | sha256sum -c - \
+    && chmod +x bambu.AppImage \
+    && ./bambu.AppImage --appimage-extract >/dev/null \
+    && mv squashfs-root bambustudio \
+    && rm bambu.AppImage \
+    && chmod -R a+rX bambustudio
+COPY bambu-studio/flatten_presets.py bambu-studio/glx_osmesa_shim.c /tmp/
+RUN python3 /tmp/flatten_presets.py /opt/bambustudio/resources/profiles \
+    && gcc -shared -fPIC -O2 -o /opt/bambustudio/libglx_osmesa_shim.so /tmp/glx_osmesa_shim.c
+
+# Only CI builds this stage, to find out whether slicing works before a change is merged. The devcontainer must not depend
+# on it: a slicer that fails must not keep anyone from opening the devcontainer to fix it.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS bambu-studio-check
+COPY bambu-studio/runtime-packages.txt bambu-studio/check_slicing.py /tmp/
+# hadolint ignore=DL3008 # the same packages as in the devcontainer, which does not pin them either
+RUN apt-get update -y && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --no-install-recommends python3 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=bambu-studio /opt/bambustudio /opt/bambustudio
+COPY --chmod=755 bambu-studio/bambu_studio_cli.py /usr/local/bin/bambu-studio-cli
+ENV BAMBU_STUDIO_DIR=/opt/bambustudio
+RUN python3 /tmp/check_slicing.py
+
 # base image tags available at https://mcr.microsoft.com/v2/devcontainers/universal/tags/list
 # The digest must change with the tag; copier-base-template's `python3 src/copier_base_template/copier_tasks/pin_image_digests.py lookup IMAGE:TAG` finds it
 # added the platform flag to override any local settings since this image is only compatible with linux/amd64. since this image is only x64 compatible, suppressing the hadolint rule
@@ -24,6 +59,17 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
     "libegl1=$(apt-cache madison libegl1 | awk '{print $3}' | grep '^1.7' | head -n 1)" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# Libraries that Bambu Studio links to. libosmesa6 and weston are only for the thumbnails in sliced files.
+COPY bambu-studio/runtime-packages.txt /tmp/runtime-packages.txt
+# hadolint ignore=DL3008 # Ubuntu 24.04 offers one version of each, apart from security updates, which are wanted
+RUN apt-get update -y && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --no-install-recommends \
+    && rm /tmp/runtime-packages.txt \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=bambu-studio /opt/bambustudio /opt/bambustudio
+COPY --chmod=755 bambu-studio/bambu_studio_cli.py /usr/local/bin/bambu-studio-cli
+ENV BAMBU_STUDIO_DIR=/opt/bambustudio
 
 # Create the venv folder and set permissions for anyone to modify---this is necessary to be able to break out the venv folder as a separate docker volume for better performance on Windows hosts
 ARG REPO_NAME=copier-base-template
