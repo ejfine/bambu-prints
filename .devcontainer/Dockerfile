@@ -5,6 +5,11 @@
 # You are welcome to make changes to this file in your repo if they are custom to your project,
 # but if the change should be shared with other projects, please backport it to the template repo.
 # =====================================================================================================
+# Bambu Studio's libraries come from Ubuntu's package archive as it was at this time, so that every build gets the versions
+# that CI sliced a model with. Pinning each version instead would fail the build as soon as Ubuntu replaced one of them.
+# Security updates arrive only when this changes. Keep it later than the release of the devcontainer's base image.
+ARG UBUNTU_SNAPSHOT=20261230T000000Z
+
 # Bambu Studio, used only for its command line, which slices models. Its AppImage is unpacked because running one directly needs FUSE.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS bambu-studio
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -31,8 +36,11 @@ RUN python3 /tmp/flatten_presets.py /opt/bambustudio/resources/profiles \
 # on it: a slicer that fails must not keep anyone from opening the devcontainer to fix it.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS bambu-studio-check
 COPY bambu-studio/runtime-packages.txt bambu-studio/check_slicing.py /tmp/
-# hadolint ignore=DL3008 # the same packages as in the devcontainer, which does not pin them either
-RUN apt-get update -y && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --no-install-recommends python3 \
+ARG UBUNTU_SNAPSHOT
+# hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them, except ca-certificates, which the snapshot server's HTTPS needs first
+RUN apt-get update -y && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
+    && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends python3 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=bambu-studio /opt/bambustudio /opt/bambustudio
@@ -62,8 +70,10 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
 
 # Libraries that Bambu Studio links to. libosmesa6 and weston are only for the thumbnails in sliced files.
 COPY bambu-studio/runtime-packages.txt /tmp/runtime-packages.txt
-# hadolint ignore=DL3008 # Ubuntu 24.04 offers one version of each, apart from security updates, which are wanted
-RUN apt-get update -y && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --no-install-recommends \
+ARG UBUNTU_SNAPSHOT
+# hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins them
+RUN apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
+    && xargs --arg-file=/tmp/runtime-packages.txt apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends \
     && rm /tmp/runtime-packages.txt \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
