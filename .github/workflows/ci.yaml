@@ -129,6 +129,43 @@ jobs:
     with:
       python-version: 3.13.18
 
+  test:
+    needs:
+      - pre-commit
+      - check-skip-duplicate
+    if: needs.check-skip-duplicate.outputs.should-run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build an image with the devcontainer's OpenGL libraries # the runner's own could be missing or another version
+        run: docker build --progress=plain --target opengl-check --tag opengl-check .devcontainer
+
+      - name: Unit test
+        run: docker run --rm --volume "$PWD:/repo" --workdir /repo opengl-check uv run --locked pytest tests/unit --durations=5
+
+      - uses: ./.github/actions/confirm-git-tree-clean
+
+  slicer:
+    needs:
+      - changes
+      - check-skip-duplicate
+    if: needs.check-skip-duplicate.outputs.should-run == 'true' && fromJSON(needs.changes.outputs.classes).slicer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Slice a model with the Bambu Studio version in the devcontainer
+        run: docker build --progress=plain --target bambu-studio-check .devcontainer
+
   confirm-on-tagged-copier-template:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     uses: ./.github/workflows/confirm-on-tagged-copier-template.yaml
@@ -142,6 +179,8 @@ jobs:
       - changes
       - confirm-on-tagged-copier-template
       - pre-commit
+      - slicer
+      - test
     permissions:
       statuses: write # needed for updating status on Dependabot PRs
     if: always()

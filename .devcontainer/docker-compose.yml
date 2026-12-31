@@ -18,7 +18,11 @@ services:
       - ..:${WORKSPACE_MOUNT_TARGET:-/workspaces/bambu-prints}
       # Break out the venv folder as a separate docker volume for better performance on Windows hosts
       - python_venv:/workspaces/bambu-prints/.venv
+      # Share a folder on the Windows drive, for downloaded and finished models. The source is how Docker Desktop names C:\Users\Public\Documents\bambu-prints.
+      # Mounted beside the repo, not inside it, so that git clean or clearing tmp/ cannot delete the files on the Windows drive
+      - /run/desktop/mnt/host/c/Users/Public/Documents/bambu-prints:/workspaces/windows-file-mount
     command: sleep infinity
+    init: true # cleans up finished processes that bambu-studio-cli's Weston leaves behind
     ports:
       - "25035:2222"
     environment:

@@ -132,3 +132,6 @@ dist
 .devcontainer/.env
 
 # Ignores specific to this repository
+# Bambu Studio's report on its last run (success or error, and timings). bambu-studio-cli leaves it in the current folder
+# after every run without --outputdir, even one that only prints the help
+result.json
