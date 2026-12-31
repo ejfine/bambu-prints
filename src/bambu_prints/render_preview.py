@@ -1,4 +1,7 @@
-"""Draw a picture of a 3MF or STL model, without needing a screen: render_preview.py MODEL.3mf PICTURE.png."""
+"""Draw a picture of a 3MF or STL model, without needing a screen.
+
+Run it as `uv run python -m bambu_prints.render_preview MODEL.3mf PICTURE.png`.
+"""
 
 import argparse
 import math

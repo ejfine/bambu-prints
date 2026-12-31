@@ -14,7 +14,7 @@ from build123d import Pos
 from build123d import Sphere
 from pytest_mock import MockerFixture
 
-SCRIPT = Path(__file__).parents[2] / "src" / "render_preview.py"
+MODULE = "bambu_prints.render_preview"
 PLATE_SIZE = 40
 PLATE_THICKNESS = 2  # thin enough that a view from any corner still looks straight through the hole
 HOLE_RADIUS = 6
@@ -50,8 +50,8 @@ class TestWhenPreviewRendered:
         mesher = Mesher()
         mesher.add_shape(part)
         mesher.write(model_path)
-        _ = self.mocker.patch.object(sys, "argv", [str(SCRIPT), str(model_path), str(picture_path), *options])
-        _ = runpy.run_path(str(SCRIPT), run_name="__main__")
+        _ = self.mocker.patch.object(sys, "argv", [MODULE, str(model_path), str(picture_path), *options])
+        _ = runpy.run_module(MODULE, run_name="__main__")
         picture = pv.read(picture_path)
         width, height, _ = picture.dimensions
         rows_from_the_bottom_up = np.asarray(picture.active_scalars).reshape(height, width, -1)
