@@ -142,8 +142,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Docker Buildx # Docker's default builder cannot export to GitHub's cache
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build an image with the devcontainer's OpenGL libraries # the runner's own could be missing or another version
-        run: docker build --progress=plain --target opengl-check --tag opengl-check .devcontainer
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .devcontainer
+          target: opengl-check
+          push: false
+          load: true # the next step runs this image
+          tags: opengl-check
+          # Ubuntu's snapshot server, which the libraries come from, has outages. Cached layers don't need it, but a build
+          # still does after the Dockerfile changes or GitHub evicts the cache.
+          cache-from: type=gha,scope=opengl-check
+          cache-to: type=gha,scope=opengl-check,mode=max
 
       - name: Unit test
         run: docker run --rm --volume "$PWD:/repo" --workdir /repo opengl-check uv run --locked pytest tests/unit --durations=5
@@ -163,8 +176,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Docker Buildx # Docker's default builder cannot export to GitHub's cache
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Slice a model with the Bambu Studio version in the devcontainer
-        run: docker build --progress=plain --target bambu-studio-check .devcontainer
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .devcontainer
+          target: bambu-studio-check
+          push: false
+          # Cached for the same reason, and with the same limit, as the image in the test job
+          cache-from: type=gha,scope=bambu-studio-check
+          cache-to: type=gha,scope=bambu-studio-check,mode=max
 
   confirm-on-tagged-copier-template:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
