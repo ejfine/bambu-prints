@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 SCRIPT = Path(__file__).parents[2] / ".devcontainer" / "bambu-studio" / "bambu_studio_cli.py"
 
@@ -30,8 +31,8 @@ class BambuStudioCall:
 
 class TestWhenCommandRun:
     @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        self.monkeypatch = monkeypatch
+    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture):
+        self.mocker = mocker
         self.studio_dir = tmp_path / "bambustudio"
         self.record_path = tmp_path / "bambu-studio-call.json"
         self.first_run_path = tmp_path / "first-run-started"
@@ -68,7 +69,7 @@ pathlib.Path({str(self.weston_never_stopped_path)!r}).touch()
         )
 
     def _run(self, *arguments: str) -> int | str | None:
-        self.monkeypatch.setattr(sys, "argv", [str(SCRIPT), *arguments])
+        _ = self.mocker.patch.object(sys, "argv", [str(SCRIPT), *arguments])
         with pytest.raises(SystemExit) as exit_info:  # noqa: PT011 # the tests check the exit status, which varies
             _ = runpy.run_path(str(SCRIPT), run_name="__main__")
         return exit_info.value.code
@@ -131,7 +132,7 @@ if not first_run.exists():
 
     def test_Given_bambu_studio_missing__Then_display_still_stopped(self):
         self.bambu_studio_path.unlink()
-        self.monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+        _ = self.mocker.patch.object(sys, "argv", [str(SCRIPT)])
 
         with pytest.raises(FileNotFoundError, match=str(self.bambu_studio_path)):
             _ = runpy.run_path(str(SCRIPT), run_name="__main__")
@@ -158,7 +159,7 @@ if not first_run.exists():
             source=f"import pathlib, time; time.sleep(5); pathlib.Path({str(self.weston_never_stopped_path)!r}).touch()",
         )
         minutes_passing_at_each_look = itertools.count(step=60)
-        self.monkeypatch.setattr(time, time.monotonic.__name__, lambda: next(minutes_passing_at_each_look))
+        _ = self.mocker.patch.object(time, time.monotonic.__name__, side_effect=minutes_passing_at_each_look)
 
         exit_status = self._run()
 

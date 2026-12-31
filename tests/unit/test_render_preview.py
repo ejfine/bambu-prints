@@ -12,6 +12,7 @@ from build123d import Mesher
 from build123d import Part
 from build123d import Pos
 from build123d import Sphere
+from pytest_mock import MockerFixture
 
 SCRIPT = Path(__file__).parents[2] / "src" / "render_preview.py"
 PLATE_SIZE = 40
@@ -39,9 +40,9 @@ def _place_of_hole(pixels: np.ndarray) -> str:
 
 class TestWhenPreviewRendered:
     @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def _setup(self, tmp_path: Path, mocker: MockerFixture):
         self.folder = tmp_path
-        self.monkeypatch = monkeypatch
+        self.mocker = mocker
 
     def _picture_of(self, part: Part, *options: str, file_type: str = ".3mf") -> np.ndarray:
         model_path = self.folder / f"model{file_type}"
@@ -49,7 +50,7 @@ class TestWhenPreviewRendered:
         mesher = Mesher()
         mesher.add_shape(part)
         mesher.write(model_path)
-        self.monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(model_path), str(picture_path), *options])
+        _ = self.mocker.patch.object(sys, "argv", [str(SCRIPT), str(model_path), str(picture_path), *options])
         _ = runpy.run_path(str(SCRIPT), run_name="__main__")
         picture = pv.read(picture_path)
         width, height, _ = picture.dimensions

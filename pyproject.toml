@@ -25,7 +25,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     # Specific to this repository
-
+    "pytest-mock>=3.17.0",
 
     # Managed by upstream template
     "pyrefly==1.4.0",

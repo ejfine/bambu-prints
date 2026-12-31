@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 SCRIPT = Path(__file__).parents[2] / ".devcontainer" / "bambu-studio" / "flatten_presets.py"
 
@@ -23,9 +24,9 @@ def _preset(**content: object) -> Preset:
 
 class TestWhenScriptRun:
     @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def _setup(self, tmp_path: Path, mocker: MockerFixture):
         self.profiles_dir = tmp_path
-        self.monkeypatch = monkeypatch
+        self.mocker = mocker
 
     def _ship(self, *presets: Preset) -> None:
         """Lay out presets the way Bambu Studio ships them: an index by type, and one file for each preset."""
@@ -44,7 +45,7 @@ class TestWhenScriptRun:
         _ = (self.profiles_dir / "BBL.json").write_text(json.dumps(index))
 
     def _run(self) -> None:
-        self.monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(self.profiles_dir)])
+        _ = self.mocker.patch.object(sys, "argv", [str(SCRIPT), str(self.profiles_dir)])
         _ = runpy.run_path(str(SCRIPT), run_name="__main__")
 
     def _complete_preset(self, preset: Preset) -> Preset:
