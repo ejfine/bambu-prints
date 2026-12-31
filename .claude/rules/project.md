@@ -43,7 +43,11 @@ Design parts with build123d, and edit downloaded meshes with trimesh and manifol
 `uv run python -m bambu_prints.render_preview`, and slice with `bambu-studio-cli`. When slicing, always pass
 `--outputdir`, and give `--export-3mf` only a file name, because Bambu Studio adds it to that folder. Every P2S slice
 logs the error `Invalid T command (T65535)`. Ignore it: the preset's own end G-code uses that command, and Bambu
-Studio's time estimate does not recognize it (bambulab/BambuStudio#13925). Downloaded and finished models live in
+Studio's time estimate does not recognize it (bambulab/BambuStudio#13925). Check a model's sizes, pieces and joint
+gaps as they will be printed with `uv run python -m bambu_prints.check_model`. Find designs on MakerWorld, with their
+pictures, ratings and P2S print times, with `uv run python -m bambu_prints.makerworld`. It opens the site in Chromium,
+which is downloaded when the container is created unless `INSTALL_PLAYWRIGHT_BROWSERS` is `0` or `false`. Downloaded
+and finished models live in
 `/workspaces/windows-file-mount`, which is a folder on the user's Windows PC. Update this file when a tool or a directory
 for models is added.
 
