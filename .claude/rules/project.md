@@ -39,8 +39,11 @@ source.
   before editing one.
 - `.devcontainer/`: where 3D tooling gets installed
 
-No CAD tooling has been chosen yet. Check what is installed before relying on it, and update this file when a tool or a
-directory for models is added.
+Design parts with build123d, and edit downloaded meshes with trimesh and manifold3d. Draw previews with
+`src/render_preview.py`, and slice with `bambu-studio-cli`. When slicing, always pass `--outputdir`, and give
+`--export-3mf` only a file name, because Bambu Studio adds it to that folder. Downloaded and finished models live in
+`/workspaces/windows-file-mount`, which is a folder on the user's Windows PC. Update this file when a tool or a directory
+for models is added.
 
 This repository is meant to be open source. Keep personal details (names, location, photos, home layout) out of
 committed files.
