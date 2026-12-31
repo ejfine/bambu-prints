@@ -169,7 +169,7 @@ jobs:
       - check-skip-duplicate
     if: needs.check-skip-duplicate.outputs.should-run == 'true' && fromJSON(needs.changes.outputs.classes).slicer
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15 # a build without a cache took over 8 when the snapshot server was slow, and a cancelled build saves no cache for the next one
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
