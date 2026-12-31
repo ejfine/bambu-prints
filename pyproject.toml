@@ -17,6 +17,8 @@ dependencies = [
     "manifold3d>=4.0.0",
     "networkx>=3.7", # trimesh needs it to read 3MF files
     "numpy>=2.6.0",
+    "pillow>=13.0.0",
+    "playwright==1.66.1", # exact pin because each release needs its own Chromium build, which the devcontainer downloads
     "pyvista>=0.49.3",
     "trimesh>=5.2.6",
 ]
@@ -47,9 +49,7 @@ exclude = [".venv", "**/__pycache__", "**/*.egg-info", "mutants"]
 exclude = [
     "build123d", # models are designed with it, and none is in the repository yet
     "lxml", # trimesh loads it by itself, to read 3MF files
-    "manifold3d", # trimesh loads it by itself, to cut and join meshes
     "networkx", # trimesh loads it by itself, to read 3MF files
-    "numpy", # for editing meshes, which no script does yet
 ]
 
 # Never import from a conftest.py (https://docs.pytest.org/en/stable/how-to/writing_plugins.html#conftest-py-local-per-directory-plugins);

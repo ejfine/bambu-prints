@@ -21,6 +21,18 @@ pre-commit install --install-hooks
 
 python .devcontainer/manual-setup-deps.py --optionally-check-lock --allow-uv-to-install-python
 
+# Chromium, which bambu_prints.makerworld opens. Playwright downloads the build that goes with its own version in uv.lock.
+# INSTALL_PLAYWRIGHT_BROWSERS=0 or =false skips the download; 1, true, or leaving it unset or empty installs.
+# A failed download only gets reported, because it must not stop the container from being created.
+case "${INSTALL_PLAYWRIGHT_BROWSERS:-true}" in
+    0 | false)
+        echo "Not installing Chromium, because INSTALL_PLAYWRIGHT_BROWSERS is ${INSTALL_PLAYWRIGHT_BROWSERS}. To install it later: uv run playwright install chromium"
+        ;;
+    *)
+        uv run --frozen playwright install chromium || echo "Chromium was not installed. To install it later: uv run playwright install chromium"
+        ;;
+esac
+
 # ============== WARNING ==============================================================================
 # File is managed by copier template: gh:LabAutomationAndScreening/copier-base-template.git
 # See .config/.copier-managed-files.json for details.
