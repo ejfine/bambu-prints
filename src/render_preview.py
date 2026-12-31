@@ -30,7 +30,8 @@ def main() -> None:
     for index, view in enumerate(views):
         plotter.subplot(*divmod(index, columns))
         _ = plotter.add_mesh(model, color="lightsteelblue")
-        _ = plotter.add_mesh(edges, color="black", line_width=4)  # the surface hides about half of its width
+        if edges.n_points > 0:  # PyVista refuses to draw an empty mesh, which is what a model without sharp edges gives
+            _ = plotter.add_mesh(edges, color="black", line_width=4)  # the surface hides about half of its width
         _ = plotter.add_text(view, font_size=12)
         direction, up = VIEWS[view]
         plotter.view_vector(direction, viewup=up)

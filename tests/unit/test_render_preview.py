@@ -1,3 +1,4 @@
+import random
 import runpy
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from build123d import Cylinder
 from build123d import Mesher
 from build123d import Part
 from build123d import Pos
+from build123d import Sphere
 
 SCRIPT = Path(__file__).parents[2] / "src" / "render_preview.py"
 PLATE_SIZE = 40
@@ -77,6 +79,15 @@ class TestWhenPreviewRendered:
         picture_from_stl = self._picture_of(part, file_type=".stl")
 
         assert np.array_equal(picture_from_3mf, picture_from_stl)
+
+    def test_Given_sphere_so_no_edges_to_outline__Then_sphere_still_shown(self):
+        pixels = self._picture_of(
+            Sphere(random.uniform(1, 100)), "--view", random.choice(["front", "back", "top", "bottom"])
+        )
+
+        height, width, _ = pixels.shape
+        background = pixels[-1, -1]
+        assert not np.array_equal(pixels[height // 2, width // 2], background)
 
     def test_Given_plate_with_hole_at_its_right_and_back__When_no_view_chosen__Then_each_quarter_shows_another_view(
         self,
