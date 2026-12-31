@@ -3,6 +3,7 @@ import json
 import os
 import random
 import runpy
+import signal
 import sys
 import time
 import uuid
@@ -33,6 +34,7 @@ class TestWhenCommandRun:
         self.monkeypatch = monkeypatch
         self.studio_dir = tmp_path / "bambustudio"
         self.record_path = tmp_path / "bambu-studio-call.json"
+        self.first_run_path = tmp_path / "first-run-started"
         self.exit_status = random.randint(0, 255)
         monkeypatch.setenv("BAMBU_STUDIO_DIR", str(self.studio_dir))
         self.bambu_studio_path = self.studio_dir / "bin" / "bambu-studio"
@@ -70,6 +72,16 @@ pathlib.Path({str(self.weston_never_stopped_path)!r}).touch()
         with pytest.raises(SystemExit) as exit_info:  # noqa: PT011 # the tests check the exit status, which varies
             _ = runpy.run_path(str(SCRIPT), run_name="__main__")
         return exit_info.value.code
+
+    def _make_first_run_end_by(self, end_signal: signal.Signals) -> None:
+        end_first_run = f"""
+import os, pathlib
+first_run = pathlib.Path({str(self.first_run_path)!r})
+if not first_run.exists():
+    first_run.touch()
+    os.kill(os.getpid(), {end_signal.value})
+"""
+        _write_program(self.bambu_studio_path, source=end_first_run + self.bambu_studio_source)
 
     def _bambu_studio_call(self) -> BambuStudioCall:
         return BambuStudioCall(**json.loads(self.record_path.read_text()))
@@ -153,19 +165,46 @@ pathlib.Path({str(self.weston_never_stopped_path)!r}).touch()
         assert exit_status == self.exit_status
         assert not self.weston_never_stopped_path.exists()
 
+    @pytest.mark.parametrize(
+        "crash_signal",
+        [
+            pytest.param(signal.SIGSEGV, id="invalid-memory-access"),
+            pytest.param(signal.SIGBUS, id="unreadable-memory"),
+            pytest.param(signal.SIGABRT, id="aborted-by-its-own-code"),
+            pytest.param(signal.SIGILL, id="invalid-instruction"),
+            pytest.param(signal.SIGFPE, id="invalid-arithmetic"),
+        ],
+    )
     def test_Given_bambu_studio_crashes_when_drawing_thumbnails__Then_model_sliced_without_them_with_a_warning(
-        self, capfd: pytest.CaptureFixture[str]
+        self, crash_signal: signal.Signals, capfd: pytest.CaptureFixture[str]
     ):
-        crash_if_drawing_thumbnails = """
-import os, signal
-if "LD_PRELOAD" in os.environ:
-    os.kill(os.getpid(), signal.SIGSEGV)
-"""
-        _write_program(self.bambu_studio_path, source=crash_if_drawing_thumbnails + self.bambu_studio_source)
+        self._make_first_run_end_by(crash_signal)
         arguments = [f"--{uuid.uuid4()}"]
 
         exit_status = self._run(*arguments)
 
+        call = self._bambu_studio_call()
+
         assert exit_status == self.exit_status
-        assert self._bambu_studio_call().arguments == arguments
+        assert call.arguments == arguments
+        assert "LD_PRELOAD" not in call.environment
         assert "without thumbnails" in capfd.readouterr().err
+
+    @pytest.mark.parametrize(
+        "stop_signal",
+        [
+            pytest.param(signal.SIGTERM, id="asked-to-stop"),
+            pytest.param(signal.SIGINT, id="interrupted-from-keyboard"),
+            pytest.param(signal.SIGKILL, id="forced-to-stop-or-out-of-memory"),
+        ],
+    )
+    def test_Given_bambu_studio_stopped_from_outside__Then_failure_reported_without_slicing_again(
+        self, stop_signal: signal.Signals
+    ):
+        self._make_first_run_end_by(stop_signal)
+
+        exit_status = self._run()
+
+        assert self.first_run_path.exists()
+        assert not self.record_path.exists()
+        assert exit_status == -stop_signal

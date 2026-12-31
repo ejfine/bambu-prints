@@ -2,6 +2,7 @@
 """Run Bambu Studio's command line where there is no screen, passing all arguments on to it."""
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,12 +61,18 @@ def _run_bambu_studio(arguments: list[str], *, studio_dir: Path, thumbnail_envir
     ).returncode
 
 
+def _crashed(status: int) -> bool:
+    for crash_signal in (signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE):
+        if status == -crash_signal:
+            return True
+    return False  # any other signal means that something stopped Bambu Studio, such as a person or a lack of memory
+
+
 def main(arguments: list[str]) -> int:
     studio_dir = Path(os.environ["BAMBU_STUDIO_DIR"])
     with _thumbnail_environment(studio_dir) as thumbnail_environment:
         status = _run_bambu_studio(arguments, studio_dir=studio_dir, thumbnail_environment=thumbnail_environment)
-    killed_by_signal = status < 0
-    if killed_by_signal:
+    if _crashed(status):
         _ = sys.stderr.write("Bambu Studio crashed, so slicing again without thumbnails; see glx_osmesa_shim.c\n")
         status = _run_bambu_studio(arguments, studio_dir=studio_dir, thumbnail_environment={})
     return status
