@@ -6,10 +6,14 @@ of its filament, written as a number sign and six hexadecimal digits, like '#FF6
 which takes an unquoted number sign for the start of a comment and drops the rest of the line. Parts given the same
 color, in upper or lower case, share a filament, and the filaments are numbered in the order their colors first appear.
 Every filament is Bambu PLA Basic, and the process is 0.20 mm Standard. A 3MF part is read as model_as_printed reads it
-and becomes one object, named after its file. Parts that do not fit on one plate are spread over several.
+and becomes one object, named after its file. Parts that do not fit on one plate together are spread over several. A
+part that the slicer finds no room for on any plate has the job refused before any slicing, with the place of that part
+among those given and its file.
 
 - `--by-object` prints the parts one after the other, with the prime tower off, instead of layer by layer. The slicer
   then chooses their order itself: in every trial it printed the lowest part first, whatever order they were given in.
+  It also keeps the parts far apart, so a wide part that has room by layer can have none by object: a square of 160 mm
+  had none as soon as a small cube was printed with it.
 - `--plate NAME` names the build plate when it is not the Textured PEI Plate.
 - `--write JOB.3mf` also saves the job as a project for Bambu Studio to open, and the slicer's picture of each plate
   beside it, as JOB-plate-1.png. The numbers printed are then those of that very file, and nothing is saved when the
@@ -19,8 +23,9 @@ and becomes one object, named after its file. Parts that do not fit on one plate
 `uv run python -m bambu_prints.job_file project PROJECT.3mf` slices a project as it is, such as a download or one saved
 from Bambu Studio, for the printer it was made for. `--switch-to-p2s` slices it for the P2S instead, with the P2S's
 own process and filaments, keeping the settings that the project lists as changed. Only then can `--plate NAME` name
-the build plate, which is the Textured PEI Plate otherwise. A file that is not a complete project is refused, with what
-to do about it.
+the build plate, which is the Textured PEI Plate otherwise. A project that is for the P2S already is not switched: it is
+sliced as it is, on its own plate, and naming one with `--plate` is refused. A file that is not a complete project is
+refused, with what to do about it, and so is a model without a project around it, which belongs to `parts`.
 
 Each prints a JSON list with one entry for every plate, and every plate is a print job of its own. An entry holds:
 
@@ -134,6 +139,13 @@ class _JobFileNameError(SystemExit):
         super().__init__(f"{kept_path} does not end in .3mf, which a project for Bambu Studio has to.")
 
 
+class _FileInTheWayError(SystemExit):
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"{path} is a file, so the job file cannot go into a folder of that name. Name another folder."
+        )
+
+
 class _EarlierJobError(SystemExit):
     def __init__(self, earlier_paths: list[Path]) -> None:
         names = "\n".join(str(path) for path in earlier_paths)
@@ -174,6 +186,29 @@ class _NothingPrintableError(SystemExit):
         super().__init__(f"{model_path} holds nothing that could be printed: no body in it encloses a volume.")
 
 
+class _NoRoomError(SystemExit):
+    def __init__(self, without_room: list[str], *, by_object: bool) -> None:
+        names = "\n".join(without_room)
+        explanation = (
+            "The slicer finds no room on any plate for the parts named below. Make them smaller, or cut them into "
+            "pieces that fit on the printer's bed."
+        )
+        if by_object:
+            explanation = (
+                "Printed by object, parts have to stand far apart, and that leaves no room on any plate for those "
+                "named below. Print by layer instead, without --by-object, or give each of them a job of its own."
+            )
+        super().__init__(f"{explanation} No room for:\n{names}")
+
+
+class _PlainModelError(SystemExit):
+    def __init__(self, model_path: Path) -> None:
+        super().__init__(
+            f"{model_path} is not a project: it holds no settings of Bambu Studio, only a model. Give it as a part, with "
+            "a color for it: job_file parts --part MODEL '#RRGGBB'"
+        )
+
+
 class _IncompleteProjectError(SystemExit):
     def __init__(self, project_path: Path) -> None:
         super().__init__(
@@ -188,6 +223,14 @@ class _PlateWithoutSwitchError(SystemExit):
         super().__init__(
             f"{plate} cannot be used: a project that is sliced as it is keeps its own plate. A plate is only named "
             "together with --switch-to-p2s."
+        )
+
+
+class _PlateOfP2sProjectError(SystemExit):
+    def __init__(self, plate: str, *, project_path: Path) -> None:
+        super().__init__(
+            f"{project_path} is already for the P2S, so nothing is switched and its plate stays as the project has it. "
+            f"{plate} cannot be used: leave out --plate, or change the plate in Bambu Studio and save the project."
         )
 
 
@@ -210,6 +253,7 @@ def _run_slicer(*arguments: str | Path, folder: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        errors="replace",  # what it writes is only ever shown, and a good run must not fail on a character in it
     )
     error = "it left no result to say why"
     if result_path.exists():
@@ -258,11 +302,12 @@ def _as_stl(model: str, *, folder: Path) -> Path:
     return stl_path
 
 
-def _export_project(parts: list[list[str]], *, plate: str, changed_settings: dict[str, str], folder: Path) -> Path:
-    models = [_as_stl(model, folder=folder) for model, _ in parts]
+def _export_project(
+    models: list[Path], *, colors_given: list[str], plate: str, changed_settings: dict[str, str], folder: Path
+) -> Path:
     # The slicer merges two filaments of one color and then fails or crashes, so parts of one color share a filament.
     # It takes one color written in upper and in lower case for two, and would change filament between them.
-    colors_of_models = [color.upper() for _, color in parts]
+    colors_of_models = [color.upper() for color in colors_given]
     colors = list(dict.fromkeys(colors_of_models))
     filaments_of_models = [str(colors.index(color) + 1) for color in colors_of_models]
     exported_path = folder / "exported.3mf"
@@ -359,6 +404,9 @@ def _check_job_can_be_written(kept_path: Path, *, parts: list[list[str]]) -> Non
         raise _JobFileIsFolderError(kept_path)
     if kept_path.suffix != ".3mf":
         raise _JobFileNameError(kept_path)
+    for folder in kept_path.parents:
+        if folder.is_file():
+            raise _FileInTheWayError(folder)
     for model, _ in parts:
         if kept_path.resolve() == Path(model).resolve():
             raise _JobFileIsPartError(kept_path)
@@ -374,6 +422,34 @@ def _check_job_can_be_written(kept_path: Path, *, parts: list[list[str]]) -> Non
         raise _EarlierJobError(earlier_paths)
 
 
+def _check_every_part_is_on_a_plate(
+    exported_path: Path, *, names: list[str], parts: list[list[str]], by_object: bool
+) -> None:
+    """Refuse the job if the slicer left a part beside its plates, which it does without any message.
+
+    The parts that were left out are looked for by the names of the files that the slicer was handed, which it names
+    its objects after, because it rearranges the objects when it prints them one after the other. The project does not
+    say which of several files of one name an object was made from, so when only some of those have no room, the message
+    says how many instead of which.
+    """
+    names_without_room = [part.name for part in model_as_printed.read_parts(str(exported_path)) if part.plate is None]
+    if len(names_without_room) == 0:
+        return
+    without_room: list[str] = []
+    for position, (name, (model, _)) in enumerate(zip(names, parts, strict=True), 1):
+        if name not in names_without_room:
+            continue
+        if names_without_room.count(name) == names.count(name):
+            without_room.append(f"part {position}: {model}")
+        else:
+            without_room.append(
+                f"{names_without_room.count(name)} of the {names.count(name)} files named {Path(name).stem}"
+            )
+    # a tab in a file's name, for one, is read from the project as a space, and then no file given has that name
+    without_room.extend(f"the part that the slicer calls {name}" for name in names_without_room if name not in names)
+    raise _NoRoomError(list(dict.fromkeys(without_room)), by_object=by_object)
+
+
 def _slice_parts(
     parts: list[list[str]], *, by_object: bool, plate: str, kept_path: Path | None, folder: Path
 ) -> list[dict[str, object]]:
@@ -385,13 +461,44 @@ def _slice_parts(
     changed_settings: dict[str, str] = {}
     if by_object:
         changed_settings = SETTINGS_TO_PRINT_BY_OBJECT
-    exported_path = _export_project(parts, plate=plate, changed_settings=changed_settings, folder=folder)
+    models = [_as_stl(model, folder=folder) for model, _ in parts]
+    exported_path = _export_project(
+        models,
+        colors_given=[color for _, color in parts],
+        plate=plate,
+        changed_settings=changed_settings,
+        folder=folder,
+    )
+    _check_every_part_is_on_a_plate(
+        exported_path, names=[model_path.name for model_path in models], parts=parts, by_object=by_object
+    )
     job_path = folder / "job.3mf"
     _write_job(job_path, exported_path=exported_path, changed_settings=changed_settings)
     plates = _slice(job_path, folder=folder)
     if kept_path is not None:
         _keep(job_path, plates=plates, folder=folder, kept_path=kept_path)
     return plates
+
+
+def _options_to_switch_to_p2s(project_path: Path, *, plate: str | None) -> list[str]:
+    with zipfile.ZipFile(project_path) as project:
+        settings = cast(_ProjectSettings, json.loads(project.read(PROJECT_SETTINGS)))  # as explained in _slice
+    if settings["printer_settings_id"] == MACHINE:  # the slicer refuses to switch to the printer it finds there
+        if plate is not None:
+            raise _PlateOfP2sProjectError(plate, project_path=project_path)
+        return []
+    if plate is None:
+        plate = PLATE_WHEN_NONE_GIVEN
+    # The printer alone would leave the project with the process and the filaments of the printer it was made for.
+    # Brought up to date, the project gets the P2S's own process of the same layer height, which keeps the settings the
+    # project lists as changed, and filaments to estimate with.
+    return [
+        f"--load-settings={_preset('machine', MACHINE)}",
+        "--uptodate",
+        "--switch-process",
+        "--estimate-mode",
+        f"--curr-bed-type={plate}",
+    ]
 
 
 def _slice_project(
@@ -407,21 +514,12 @@ def _slice_project(
     except zipfile.BadZipFile as error:
         raise _NotAn3mfError(project_path) from error
     if PROJECT_SETTINGS not in files_in_project:
+        if model_as_printed.BAMBU_STUDIO_SETTINGS not in files_in_project:
+            raise _PlainModelError(project_path)
         raise _IncompleteProjectError(project_path)
     options: list[str] = []
     if switch_to_p2s:
-        if plate is None:
-            plate = PLATE_WHEN_NONE_GIVEN
-        # The printer alone would leave the project with the process and the filaments of the printer it was made
-        # for. Brought up to date, the project gets the P2S's own process of the same layer height, which keeps the
-        # settings the project lists as changed, and filaments to estimate with.
-        options = [
-            f"--load-settings={_preset('machine', MACHINE)}",
-            "--uptodate",
-            "--switch-process",
-            "--estimate-mode",
-            f"--curr-bed-type={plate}",
-        ]
+        options = _options_to_switch_to_p2s(project_path, plate=plate)
     elif plate is not None:
         raise _PlateWithoutSwitchError(plate)
     return _slice(project_path, *options, folder=folder)
