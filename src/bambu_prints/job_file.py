@@ -505,7 +505,9 @@ def _options_to_switch_to_p2s(project_path: Path, *, plate: str | None) -> list[
     # The slicer works the purge between filaments out again only when it is given their colors, even if those are the
     # project's own: without them the project would keep the purge of the printer it was made for.
     if "filament_colour" in settings:  # spellchecker:disable-line
-        options.append(f"--filament-colour={';'.join(settings['filament_colour'])}")  # spellchecker:disable-line
+        colors = settings["filament_colour"]  # spellchecker:disable-line
+        if len(colors) > 0:  # the slicer takes the argument after an empty option for its value
+            options.append(f"--filament-colour={';'.join(colors)}")  # spellchecker:disable-line
     return options
 
 

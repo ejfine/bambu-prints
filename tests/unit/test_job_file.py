@@ -15,6 +15,7 @@ from tests.unit.project_fixtures import SETTINGS_FILE
 from tests.unit.project_fixtures import files_of
 from tests.unit.project_fixtures import write_project
 from tests.unit.slicer_stand_in import ERROR_OF_A_RUN_THAT_WORKED
+from tests.unit.slicer_stand_in import EXIT_STATUS_FOR_AN_EMPTY_LIST_OF_COLORS
 from tests.unit.slicer_stand_in import P2S_MACHINE_PRESET
 from tests.unit.slicer_stand_in import PLATE_WHEN_NONE_GIVEN
 from tests.unit.slicer_stand_in import PROJECT_SETTINGS_FILE
@@ -572,6 +573,14 @@ class TestWhenProjectRun(WithSlicerStoodIn):
         [slicing] = self._slicer_calls()
 
         assert "filament-colour" not in slicing.options  # spellchecker:disable-line
+
+    def test_Given_project_with_an_empty_list_of_colors_made_for_another_printer__When_switch_to_the_P2S_asked_for__Then_exits_with_the_slicers_refusal_of_such_a_list(
+        self,
+    ):
+        project_path = self._project_made_for(str(uuid.uuid4()), colors=[])
+
+        with pytest.raises(SystemExit, match=rf"exit status {EXIT_STATUS_FOR_AN_EMPTY_LIST_OF_COLORS}\b"):
+            _ = self._project_run(project_path, "--switch-to-p2s")
 
     def test_Given_project_made_for_the_P2S__When_switch_to_the_P2S_asked_for__Then_sliced_with_nothing_about_it_changed(
         self,

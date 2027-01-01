@@ -28,6 +28,7 @@ PLA_BASIC_FILAMENT_PRESET = "resources/profiles/BBL/filament_full/Bambu PLA Basi
 PROJECT_SETTINGS_FILE = "Metadata/project_settings.config"  # where a Bambu Studio project keeps its settings, as JSON
 PLATE_WHEN_NONE_GIVEN = "Textured PEI Plate"  # written out because instructions that call the script count on it
 ERROR_OF_A_RUN_THAT_WORKED = "Success."  # what the slicer, and so the stand-in, calls its error after such a run
+EXIT_STATUS_FOR_AN_EMPTY_LIST_OF_COLORS = 156  # what the slicer, and so the stand-in, ends with when it slices one
 # Stands in for bambu-studio-cli, the command line of Bambu Studio, which the image that runs these tests does not
 # have. It does what version 02.09.02.65 of the real one was seen to do, as far as the script relies on it:
 # - It leaves a result.json, and the G-code of each plate it slices, in the folder given as --outputdir, or in the
@@ -47,8 +48,10 @@ ERROR_OF_A_RUN_THAT_WORKED = "Success."  # what the slicer, and so the stand-in,
 # - It refuses filament numbers when the first file is a 3MF, a filament number beyond the filaments loaded, a
 #   printer without a process and a file that is not there, each with the exit status of the real one, an error in
 #   result.json, and a line written as output and another as errors.
-# - A 3MF without its settings file ends it without a word. One whose settings list no filament colors has a single
-#   green one.
+# - A 3MF without its settings file ends it without a word. One whose settings have no list of filament colors gets a
+#   single green one. One whose list is there but empty is refused when it is sliced.
+# - An option with nothing after its equals sign takes the next argument for its value, which is then not read as an
+#   option.
 # - A printer loaded for a project becomes the project's printer. With --estimate-mode it refuses one of the name that
 #   the project's printer has already.
 # - A plate of a project can have a print sequence of its own, which goes before the one in the project's settings.
@@ -79,8 +82,14 @@ TRIANGLES = "".join(f'<triangle v1="{v1}" v2="{v2}" v3="{v3}"/>' for v1, v2, v3 
 MESH = f"<mesh><vertices>{VERTICES}</vertices><triangles>{TRIANGLES}</triangles></mesh>"
 beside = pathlib.Path(__file__).parent
 to_report = json.loads((beside / "to-report.json").read_text())
-options = dict(argument[2:].partition("=")[::2] for argument in sys.argv[1:] if argument.startswith("--"))
-given = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
+options, given, unread = {}, [], sys.argv[1:]
+while unread:
+    argument = unread.pop(0)
+    if argument.startswith("--"):
+        option, _, value = argument[2:].partition("=")
+        options[option] = unread.pop(0) if argument.endswith("=") else value
+    else:
+        given.append(argument)
 folder = options.get("outputdir", ".")
 call = {"arguments": sys.argv[1:]}
 sys.stdout.buffer.write(bytes.fromhex(to_report["bytes_written_first"]))
@@ -175,6 +184,8 @@ if "slice" in options:
         print(failure["written_as_output"])
         print(failure["written_as_errors"], file=sys.stderr)
         end(failure["exit_status"], failure["result"])
+    if settings["filament_colour"] == []:  # spellchecker:disable-line
+        refuse(-100, "Failed slicing the model.", "found slicing or export error for partplate 1")
     print("[2026-12-31 17:06:55.088999] [error]   [GCodeProcessor.cpp:6045 process_T] Invalid T command (T65535).")
     result["sliced_plates"] = [plate for plate in to_report["plates"] if options["slice"] in ("0", str(plate["id"]))]
     call["pictures"] = {}
