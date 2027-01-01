@@ -1,6 +1,12 @@
+import copy
+import json
+import random
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+import trimesh
 
 # A project that Bambu Studio's command line (version 02.09.02.65) exported from two plain boxes of our own, with the
 # wide one cloned, so that tests read what Bambu Studio itself writes: each object points at a mesh file inside the
@@ -47,3 +53,90 @@ def write_project(files: dict[str, bytes], *, path: Path) -> None:
 
 def xml(content: bytes) -> ET.Element:
     return ET.fromstring(content)  # noqa: S314 # only ever given files out of this repository's own fixtures
+
+
+def write_painted_box_project_with_a_color_for_its_first_filament_only(color: str, *, path: Path) -> None:
+    # The project keeps its other filaments, each with its color left blank: a filament that a project does not have
+    # is another matter, because Bambu Studio prints nothing with it.
+    files = files_of(PAINTED_BOX_PROJECT)
+    filaments = json.loads(files[FILAMENTS_FILE])
+    colors_left_blank = ["" for _ in filaments[COLORS_IN_FILAMENTS_FILE][1:]]
+    filaments[COLORS_IN_FILAMENTS_FILE] = [color, *colors_left_blank]
+    files[FILAMENTS_FILE] = json.dumps(filaments).encode()
+    write_project(files, path=path)
+
+
+def write_jointed_bar_project_with_other_meshes(
+    *, bar: trimesh.Trimesh, slab: trimesh.Trimesh, path: Path, kind_of_slab: str = "negative_part"
+) -> None:
+    # The bar is the first mesh in the project's file of meshes and the slab, its negative part, the second. Each is
+    # put inside the object as it is.
+    files = files_of(JOINTED_BAR_PROJECT)
+    settings = xml(files[SETTINGS_FILE])
+    _, slab_described = settings.iterfind("object/part")
+    slab_described.set("subtype", kind_of_slab)
+    files[SETTINGS_FILE] = ET.tostring(settings)
+    meshes = xml(files[MESHES_FILE])
+    for stored, mesh in zip(meshes.iterfind(".//{*}mesh"), [bar, slab], strict=True):
+        [vertices], [triangles] = stored.findall("{*}vertices"), stored.findall("{*}triangles")
+        vertex_tag, triangle_tag = vertices[0].tag, triangles[0].tag
+        vertices.clear()
+        triangles.clear()
+        for x, y, z in mesh.vertices.tolist():
+            _ = ET.SubElement(vertices, vertex_tag, x=str(x), y=str(y), z=str(z))
+        for first, second, third in mesh.faces.tolist():
+            _ = ET.SubElement(triangles, triangle_tag, v1=str(first), v2=str(second), v3=str(third))
+    files[MESHES_FILE] = ET.tostring(meshes)
+    write_project(files, path=path)
+
+
+def box_with_a_triangle_missing_from_its_skin(sizes: Sequence[float]) -> trimesh.Trimesh:
+    # which triangle is missing makes no difference
+    box = trimesh.creation.box(extents=sizes)
+    all_but_one_triangle = random.sample(box.faces.tolist(), k=len(box.faces) - 1)
+    return trimesh.Trimesh(vertices=box.vertices, faces=all_but_one_triangle)
+
+
+def with_a_stray_triangle_floating_above_it(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    # The triangle is flat, so it encloses nothing, and it shares no corner with the mesh, which is kept as it is.
+    height = float(mesh.vertices[:, 2].max()) + 1
+    first_corner = len(mesh.vertices)
+    vertices = [*mesh.vertices.tolist(), [0, 0, height], [1, 0, height], [0, 1, height]]
+    triangles = [*mesh.faces.tolist(), [first_corner, first_corner + 1, first_corner + 2]]
+    return trimesh.Trimesh(vertices=vertices, faces=triangles, process=False)
+
+
+def write_two_boxes_project_with_its_tall_box_only_a_modifier(path: Path) -> None:
+    # A modifier changes how whatever it crosses is printed and is not printed itself, and the tall box is all there is
+    # to its object, the last one in Bambu Studio's settings file.
+    files = files_of(TWO_BOXES_PROJECT)
+    settings = xml(files[SETTINGS_FILE])
+    [part_of_the_tall_box] = settings.findall("object")[-1].iterfind("part")
+    part_of_the_tall_box.set("subtype", "modifier_part")
+    files[SETTINGS_FILE] = ET.tostring(settings)
+    write_project(files, path=path)
+
+
+PLATE_OF_THE_WIDE_BOXES = 1  # the only plate of the two-boxes project, where Bambu Studio's command line put all three
+PLATE_OF_THE_TALL_BOX_ONCE_MOVED = 2
+
+
+def write_two_boxes_project_with_its_tall_box_on_a_second_plate(path: Path) -> None:
+    # Bambu Studio's settings file lists the project's plates, each with the objects that are on it, and that list is
+    # what says which plate an object is on. The tall box is the last object on the two-boxes project's only plate, and
+    # a second plate is added here that holds it alone. Where the box lies is left as it is, although Bambu Studio
+    # lays its plates out side by side and would have moved the box along with its plate.
+    files = files_of(TWO_BOXES_PROJECT)
+    settings = xml(files[SETTINGS_FILE])
+    [first_plate] = settings.iterfind("plate")
+    second_plate = copy.deepcopy(first_plate)
+    [number_of_second_plate] = second_plate.iterfind("metadata[@key='plater_id']")
+    number_of_second_plate.set("value", str(PLATE_OF_THE_TALL_BOX_ONCE_MOVED))
+    first_wide_box, second_wide_box, _ = second_plate.findall("model_instance")
+    second_plate.remove(first_wide_box)
+    second_plate.remove(second_wide_box)
+    *_, tall_box = first_plate.findall("model_instance")
+    first_plate.remove(tall_box)
+    settings.insert(list(settings).index(first_plate) + 1, second_plate)
+    files[SETTINGS_FILE] = ET.tostring(settings)
+    write_project(files, path=path)
