@@ -3,9 +3,10 @@
 `read_parts(model_path)` gives one `Part` for each thing that would come off the printer's plate: its name, which
 plate it is on where the file has plates, its pieces (the separate bodies it is made of, each a mesh where the file
 places it, with the filament of each of its triangles and the colors of the filaments where the file says), how many
-negative parts were cut away from it, and how many fragments were left out of it. A part that holds nothing printable,
-such as an object made only of a modifier, has no pieces. A module in this package that needs to know what a model
-file really holds imports this module instead of reading the file itself:
+negative parts were cut away from it, and how many fragments were left out of it. A part of a Bambu Studio project also
+says which object of the project it is and where the project places that, for code that changes the project. A part
+that holds nothing printable, such as an object made only of a modifier, has no pieces. A module in this package that
+needs to know what a model file really holds imports this module instead of reading the file itself:
 
     from bambu_prints import model_as_printed
 
@@ -87,8 +88,14 @@ class _Solid(NamedTuple):
     filament_inside: int
 
 
+class ProjectObject(NamedTuple):
+    number: str  # what the files of the project call the object by
+    placement: NDArray[np.float64]  # the 4 by 4 matrix that takes a point of the object to its place on the plate
+
+
 class Part(NamedTuple):
     name: str
+    project_object: ProjectObject | None  # what the part is inside a Bambu Studio project, for code that changes one
     plate: int | None  # which plate of a Bambu Studio project it is on, counted from 1
     pieces: list[Piece]
     negative_parts: int
@@ -394,6 +401,7 @@ def _parts_of_bambu_studio_project(project: zipfile.ZipFile, *, scene: trimesh.S
         parts.append(
             Part(
                 name=name,
+                project_object=ProjectObject(number=item.attrib["objectid"], placement=_placement(item)),
                 plate=plate,
                 pieces=pieces,
                 negative_parts=len(cutters),
@@ -424,6 +432,7 @@ def read_parts(model_path: str) -> list[Part]:
         parts.append(
             Part(
                 name=mesh.metadata["name"],
+                project_object=None,
                 plate=None,
                 pieces=pieces,
                 negative_parts=0,

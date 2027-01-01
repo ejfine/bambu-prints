@@ -40,6 +40,12 @@ FILAMENTS_FILE = "Metadata/project_settings.config"
 COLORS_IN_FILAMENTS_FILE = "filament_colour"  # spellchecker:disable-line
 
 
+# A project names its elements without a prefix and its additions with "p". Python would otherwise make prefixes up when
+# it writes a changed file back, and the copies would not look like anything that Bambu Studio writes.
+ET.register_namespace("", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02")
+ET.register_namespace("p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06")
+
+
 def files_of(project_path: Path) -> dict[str, bytes]:
     with zipfile.ZipFile(project_path) as project:
         return {name: project.read(name) for name in project.namelist()}
@@ -138,5 +144,47 @@ def write_two_boxes_project_with_its_tall_box_on_a_second_plate(path: Path) -> N
     *_, tall_box = first_plate.findall("model_instance")
     first_plate.remove(tall_box)
     settings.insert(list(settings).index(first_plate) + 1, second_plate)
+    files[SETTINGS_FILE] = ET.tostring(settings)
+    write_project(files, path=path)
+
+
+def write_painted_box_project_placed(placement: Sequence[float], *, path: Path) -> None:
+    # A placement is twelve numbers: three rows that turn and scale the object, then the move onto the plate.
+    files = files_of(PAINTED_BOX_PROJECT)
+    plate = xml(files[PLATE_FILE])
+    [item] = plate.iterfind("{*}build/{*}item")
+    item.set("transform", " ".join(str(number) for number in placement))
+    files[PLATE_FILE] = ET.tostring(plate)
+    write_project(files, path=path)
+
+
+def write_painted_box_project_with_its_mesh_in_the_build_file(path: Path) -> None:
+    # Bambu Studio has also written projects without files for their meshes. The meshes are then in the same file as the
+    # objects that use them, before them, and nothing in it has an id beyond its number.
+    files = files_of(PAINTED_BOX_PROJECT)
+    plate, meshes = xml(files[PLATE_FILE]), xml(files[MESHES_FILE])
+    [resources], [mesh] = plate.iterfind("{*}resources"), meshes.iterfind("{*}resources/{*}object")
+    resources.insert(0, mesh)
+    for element in plate.iter():
+        for addition in [name for name in element.attrib if name.endswith(("}path", "}UUID"))]:
+            del element.attrib[addition]
+    files[PLATE_FILE] = ET.tostring(plate)
+    del files[MESHES_FILE]
+    write_project(files, path=path)
+
+
+def write_painted_box_project_with_a_bare_mesh_on_its_plate(path: Path) -> None:
+    # A 3MF can put a mesh on the plate as it is, without an object that lists it among its parts. Bambu Studio never
+    # writes that, but other programs do.
+    write_painted_box_project_with_its_mesh_in_the_build_file(path)
+    files = files_of(path)
+    plate, settings = xml(files[PLATE_FILE]), xml(files[SETTINGS_FILE])
+    [resources], [item] = plate.iterfind("{*}resources"), plate.iterfind("{*}build/{*}item")
+    mesh, object_that_lists_it = resources
+    resources.remove(object_that_lists_it)
+    item.set("objectid", mesh.attrib["id"])
+    [described] = settings.iterfind("object")
+    described.set("id", mesh.attrib["id"])
+    files[PLATE_FILE] = ET.tostring(plate)
     files[SETTINGS_FILE] = ET.tostring(settings)
     write_project(files, path=path)
