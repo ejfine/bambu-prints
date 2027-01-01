@@ -35,6 +35,16 @@ L_AS_TWO_BLOCKS = LetterDrawn(
     ],
     advance=600,
 )
+TOP_OF_A_LOW_LETTER = 500
+X_AS_ONE_BLOCK = LetterDrawn(strokes=[rectangle(left=100, bottom=0, right=500, top=TOP_OF_A_LOW_LETTER)], advance=600)
+M_TOUCHING_ITS_NEIGHBORS = LetterDrawn(
+    strokes=[rectangle(left=0, bottom=0, right=600, top=TOP_OF_A_CAPITAL)], advance=600
+)
+SPACE = LetterDrawn(strokes=[], advance=300)
+# A thin letter with so much room around it that the gap of a joint fits between two of them.
+I_FAR_FROM_ITS_NEIGHBORS = LetterDrawn(
+    strokes=[rectangle(left=300, bottom=0, right=500, top=TOP_OF_A_CAPITAL)], advance=800
+)
 
 
 def write_font(path: Path, *, letters: dict[str, LetterDrawn]) -> None:

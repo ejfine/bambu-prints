@@ -29,14 +29,19 @@ import manifold3d
 import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTLibError
 from numpy.typing import NDArray
 
 from bambu_prints import model_as_printed
 
-LETTER_HEIGHT_MM = 6
+LETTER_HEIGHT_WHEN_NONE_GIVEN_MM = 6
+CAPITAL_MEASURED = "H"  # the letter that comes out as high as asked; it has a flat top, which O and A do not
 DEPTH_WHEN_NONE_GIVEN_MM = 0.8
+# Its strokes are thick enough for the printer's nozzle at any height worth engraving, and the devcontainer installs it.
+FONT_WHEN_NONE_GIVEN = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 # How far the letters stick out of the part, so that no skin as thin as a rounding error is left over them.
 REACH_OUT_OF_THE_PART_MM = 1
+TOO_LITTLE_TO_MATTER_MM = 0.001
 WALL_MM = 0.8  # what has to stay around a letter, two lines of the printer's 0.4 mm nozzle
 FLOOR_MM = 0.4  # what has to stay under a letter, two print layers
 ROUGHNESS_MM = 0.1  # how uneven a surface may be, half a print layer; what is this close under it is not looked at
@@ -73,12 +78,19 @@ class _OutlinePen(BasePen):
 
 
 class _Text(NamedTuple):
-    words: str
+    written: str
     font: TTFont
     side: str  # of the part, "top" or "bottom"
     place: Point  # of its middle, measured from the middle of the piece as the reader sees it
+    letter_height: float  # of a capital, in millimeters
     depth: float  # in millimeters
     angle: float  # by which it is turned to the left, in degrees as the reader sees it
+    words_may_span_pieces: bool  # whether the letters of one word may lie on different pieces
+
+
+class _Word(NamedTuple):
+    written: str
+    letters: list[manifold3d.CrossSection]  # the outline of each, in the order they are written
 
 
 class _Fit(NamedTuple):
@@ -89,49 +101,121 @@ class _Fit(NamedTuple):
 
 
 class _LetterNotOnOnePieceError(SystemExit):
-    def __init__(self, character: str, *, words: str, share: float) -> None:
+    def __init__(self, character: str, *, word: str, share: float) -> None:
         super().__init__(
-            f"The letter {character} in {words} is not on solid material of one piece: {share:.0%} of it is, "
+            f"The letter {character} in {word} is not on solid material of one piece: {share:.0%} of it is, "
             f"with the {WALL_MM} mm that have to stay around it and the {FLOOR_MM} mm under it. Move the text or make it "
             "smaller."
         )
 
 
 class _LetterCutsAnotherPieceError(SystemExit):
-    def __init__(self, character: str, *, words: str, piece_number: int) -> None:
+    def __init__(self, character: str, *, word: str, piece_number: int) -> None:
         super().__init__(
-            f"The letter {character} in {words} would also cut into piece {piece_number}, which is too close to the "
+            f"The letter {character} in {word} would also cut into piece {piece_number}, which is too close to the "
             "surface it goes into. Move the text."
         )
 
 
 class _LetterTooShallowError(SystemExit):
-    def __init__(self, character: str, *, text: _Text, share: float) -> None:
+    def __init__(self, character: str, *, word: str, depth: float, share: float) -> None:
         super().__init__(
-            f"The letter {character} in {text.words} would come out too shallow, because the surface under it is "
-            f"uneven: {share:.0%} of the {text.depth:g} mm asked for. Move the text or engrave it deeper."
+            f"The letter {character} in {word} would come out too shallow, because the surface under it is "
+            f"uneven: {share:.0%} of the {depth:g} mm asked for. Move the text or engrave it deeper."
         )
 
 
-def _together(outlines: list[manifold3d.CrossSection]) -> manifold3d.CrossSection:
-    return manifold3d.CrossSection.batch_boolean(outlines, manifold3d.OpType.Add)
+class _WordOnSeveralPiecesError(SystemExit):
+    def __init__(self, word: str, *, pieces: set[int]) -> None:
+        numbers = " and ".join(str(number) for number in sorted(pieces))
+        super().__init__(
+            f"The word {word} lies on pieces {numbers}. Move the text so that each word lies on one piece, or allow "
+            "this with --words-may-span-pieces."
+        )
 
 
-def _letters(words: str, *, font: TTFont) -> list[manifold3d.CrossSection]:
+class _NoFontFileError(SystemExit):
+    def __init__(self, font_path: Path) -> None:
+        super().__init__(f"There is no font file at {font_path}. Name one with --font.")
+
+
+class _NotAFontError(SystemExit):
+    def __init__(self, font_path: Path) -> None:
+        super().__init__(
+            f"{font_path} cannot be read as a font. Name a file with one TrueType or OpenType font in it, which ends "
+            "in .ttf or .otf."
+        )
+
+
+class _FontLacksLettersError(SystemExit):
+    def __init__(self, characters: list[str]) -> None:
+        super().__init__(
+            f"The font has no letter for {', '.join(characters)}. Write the text without, or name another font with "
+            "--font."
+        )
+
+
+def _together(words: list[_Word]) -> manifold3d.CrossSection:
+    return manifold3d.CrossSection.batch_boolean(
+        [letter for word in words for letter in word.letters], manifold3d.OpType.Add
+    )
+
+
+def _between(outline: manifold3d.CrossSection, *, bottom: float, top: float) -> manifold3d.Manifold:
+    return manifold3d.Manifold.extrude(outline, top - bottom).translate((0, 0, bottom))
+
+
+def _missing_space(letter: manifold3d.CrossSection, *, before: manifold3d.CrossSection) -> float:
+    # How far a letter has to move to the right to leave a wall between it and the letters before it. Some touch in a
+    # font, like K and A in DejaVu Sans Bold, and would run into each other when cut. manifold3d measures gaps between
+    # solids only, so the letters are measured as slices of one thickness.
+    letters_before = _between(before, bottom=0, top=1)
+    moved = 0.0
+    while True:
+        gap = letters_before.min_gap(_between(letter.translate((moved, 0)), bottom=0, top=1), WALL_MM)
+        if WALL_MM - gap < TOO_LITTLE_TO_MATTER_MM:
+            return moved
+        moved += WALL_MM - gap
+
+
+def _font_in(font_path: Path) -> TTFont:
+    try:
+        return TTFont(font_path)
+    except FileNotFoundError as error:
+        raise _NoFontFileError(font_path) from error
+    except TTLibError as error:
+        raise _NotAFontError(font_path) from error
+
+
+def _draw(text: str, *, font: TTFont, letter_height: float) -> list[_Word]:
     name_of_letter = font.getBestCmap()
     assert name_of_letter is not None
-    drawn: list[manifold3d.CrossSection] = []
-    start = 0
-    for character in words:
-        name = name_of_letter[ord(character)]
+    needed = dict.fromkeys(" ".join(text.split()) + CAPITAL_MEASURED)
+    lacking = [character for character in needed if ord(character) not in name_of_letter]
+    if len(lacking) > 0:
+        raise _FontLacksLettersError(lacking)
+
+    def drawn(character: str, *, scale: float = 1, start: float = 0) -> manifold3d.CrossSection:
         pen = _OutlinePen(font)
-        pen.addComponent(name, (1, 0, 0, 1, start, 0))
-        drawn.append(manifold3d.CrossSection.non_zero(pen.contours))
-        start += font["hmtx"][name][0]
-    left, bottom, right, top = np.array(_together(drawn).bounds(), dtype=np.float64)
-    scale = LETTER_HEIGHT_MM / top
-    to_the_middle = (-(left + right) / 2, -(bottom + top) / 2)
-    return [letter.translate(to_the_middle).scale((scale, scale)) for letter in drawn]
+        pen.addComponent(name_of_letter[ord(character)], (scale, 0, 0, scale, start, 0))
+        return manifold3d.CrossSection.non_zero(pen.contours)
+
+    *_, top_of_a_capital = np.array(drawn(CAPITAL_MEASURED).bounds(), dtype=np.float64)
+    scale = letter_height / top_of_a_capital
+    words: list[_Word] = []
+    start = 0.0
+    for written in text.split():
+        if len(words) > 0:
+            start += font["hmtx"][name_of_letter[ord(" ")]][0] * scale
+        word = _Word(written=written, letters=[])
+        words.append(word)
+        for character in written:
+            letter = drawn(character, scale=scale, start=start)
+            missing = _missing_space(letter, before=_together(words))
+            word.letters.append(letter.translate((missing, 0)))
+            start += missing
+            start += font["hmtx"][name_of_letter[ord(character)]][0] * scale
+    return words
 
 
 def _corners(solid: manifold3d.Manifold) -> NDArray[np.float64]:
@@ -157,18 +241,19 @@ def _numbered_pieces(part: model_as_printed.Part) -> list[manifold3d.Manifold]:
     return sorted(pieces, key=functools.cmp_to_key(_order_of_pieces))
 
 
-def _between(outline: manifold3d.CrossSection, *, bottom: float, top: float) -> manifold3d.Manifold:
-    return manifold3d.Manifold.extrude(outline, top - bottom).translate((0, 0, bottom))
+def _on_the_plate(words: list[_Word], *, text: _Text, piece: manifold3d.Manifold) -> list[_Word]:
+    left, bottom, right, top = np.array(_together(words).bounds(), dtype=np.float64)
+    left_of_piece, front_of_piece, _, right_of_piece, back_of_piece, _ = _corners(piece)
+    middle_of_piece = ((left_of_piece + right_of_piece) / 2, (front_of_piece + back_of_piece) / 2)
 
+    def placed(letter: manifold3d.CrossSection) -> manifold3d.CrossSection:
+        in_the_middle = letter.translate((-(left + right) / 2, -(bottom + top) / 2))
+        seen_by_the_reader = in_the_middle.rotate(text.angle).translate(text.place)
+        if text.side == "bottom":
+            seen_by_the_reader = seen_by_the_reader.mirror((1, 0))
+        return seen_by_the_reader.translate(middle_of_piece)
 
-def _on_the_plate(
-    letter: manifold3d.CrossSection, *, text: _Text, piece: manifold3d.Manifold
-) -> manifold3d.CrossSection:
-    seen_by_the_reader = letter.rotate(text.angle).translate(text.place)
-    if text.side == "bottom":
-        seen_by_the_reader = seen_by_the_reader.mirror((1, 0))
-    left, front, _, right, back, _ = _corners(piece)
-    return seen_by_the_reader.translate(((left + right) / 2, (front + back) / 2))
+    return [_Word(written=word.written, letters=[placed(letter) for letter in word.letters]) for word in words]
 
 
 def _surface(letters: manifold3d.CrossSection, *, piece: manifold3d.Manifold, side: str) -> float:
@@ -202,18 +287,21 @@ def _fit(letter: manifold3d.CrossSection, *, text: _Text, pieces: list[manifold3
     return _Fit(piece=own_piece, solid=solid[own_piece], cut=cut.pop(own_piece), cut_from_others=cut)
 
 
-def _check_letters(
-    letters: list[manifold3d.CrossSection], *, text: _Text, pieces: list[manifold3d.Manifold], surface: float
-) -> None:
-    for character, letter in zip(text.words, letters, strict=True):
+def _check_word(word: _Word, *, text: _Text, pieces: list[manifold3d.Manifold], surface: float) -> None:
+    pieces_used: set[int] = set()
+    for character, letter in zip(word.written, word.letters, strict=True):
         fit = _fit(letter, text=text, pieces=pieces, surface=surface)
         if fit.solid < SOLID_ENOUGH:
-            raise _LetterNotOnOnePieceError(character, words=text.words, share=fit.solid)
+            raise _LetterNotOnOnePieceError(character, word=word.written, share=fit.solid)
         for number, share in fit.cut_from_others.items():
             if share > SCRATCH:
-                raise _LetterCutsAnotherPieceError(character, words=text.words, piece_number=number)
+                raise _LetterCutsAnotherPieceError(character, word=word.written, piece_number=number)
         if fit.cut < DEEP_ENOUGH:
-            raise _LetterTooShallowError(character, text=text, share=fit.cut)
+            raise _LetterTooShallowError(character, word=word.written, depth=text.depth, share=fit.cut)
+        pieces_used.add(fit.piece)
+    if not text.words_may_span_pieces:
+        if len(pieces_used) > 1:
+            raise _WordOnSeveralPiecesError(word.written, pieces=pieces_used)
 
 
 # The next functions write a part into a project in the form that the desktop program accepts: the mesh as an object
@@ -306,18 +394,19 @@ def _add_negative_part(
 
 
 def _engrave(text: _Text, *, project_path: Path, engraved_path: Path, part_name: str | None, piece_number: int) -> None:
+    # Drawn first, because reading a detailed toy takes half a minute and a mistake in the text should show before.
+    drawn = _draw(text.written, font=text.font, letter_height=text.letter_height)
     parts = model_as_printed.read_parts(str(project_path))
     if part_name is not None:
         parts = [part for part in parts if part.name == part_name]
     [part] = parts
     pieces = _numbered_pieces(part)
     piece = pieces[piece_number - 1]
-    letters = [_on_the_plate(letter, text=text, piece=piece) for letter in _letters(text.words, font=text.font)]
-    surface = _surface(_together(letters), piece=piece, side=text.side)
-    _check_letters(letters, text=text, pieces=pieces, surface=surface)
-    cutter = _under(
-        surface, outline=_together(letters), side=text.side, start=-REACH_OUT_OF_THE_PART_MM, end=text.depth
-    )
+    words = _on_the_plate(drawn, text=text, piece=piece)
+    surface = _surface(_together(words), piece=piece, side=text.side)
+    for word in words:
+        _check_word(word, text=text, pieces=pieces, surface=surface)
+    cutter = _under(surface, outline=_together(words), side=text.side, start=-REACH_OUT_OF_THE_PART_MM, end=text.depth)
     assert part.project_object is not None
     _add_negative_part(
         # The project places the letters along with the object they are in, so they go into it with that undone.
@@ -343,8 +432,10 @@ def _arguments() -> argparse.Namespace:
     _ = parser.add_argument("--piece", type=int, default=1)
     _ = parser.add_argument("--angle", type=float, default=0)
     _ = parser.add_argument("--at", type=_point, default=(0, 0), metavar="X,Y")
+    _ = parser.add_argument("--letter-height", type=float, default=LETTER_HEIGHT_WHEN_NONE_GIVEN_MM)
     _ = parser.add_argument("--depth", type=float, default=DEPTH_WHEN_NONE_GIVEN_MM)
-    _ = parser.add_argument("--font", type=Path)
+    _ = parser.add_argument("--font", type=Path, default=FONT_WHEN_NONE_GIVEN)
+    _ = parser.add_argument("--words-may-span-pieces", action="store_true")
     return parser.parse_args()
 
 
@@ -352,12 +443,14 @@ def main() -> None:
     arguments = _arguments()
     _engrave(
         _Text(
-            words=arguments.text,
-            font=TTFont(arguments.font),
+            written=arguments.text,
+            font=_font_in(arguments.font),
             side=arguments.side,
             place=arguments.at,
             angle=arguments.angle,
+            letter_height=arguments.letter_height,
             depth=arguments.depth,
+            words_may_span_pieces=arguments.words_may_span_pieces,
         ),
         project_path=arguments.project_path,
         engraved_path=arguments.engraved_path,

@@ -8,9 +8,13 @@ from pytest_mock import MockerFixture
 
 from bambu_prints import model_as_printed
 from tests.unit.font_fixtures import H_AS_ONE_BLOCK
+from tests.unit.font_fixtures import I_FAR_FROM_ITS_NEIGHBORS
 from tests.unit.font_fixtures import L_AS_TWO_BLOCKS
+from tests.unit.font_fixtures import M_TOUCHING_ITS_NEIGHBORS
+from tests.unit.font_fixtures import SPACE
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
 from tests.unit.font_fixtures import WIDTH_OF_H
+from tests.unit.font_fixtures import X_AS_ONE_BLOCK
 from tests.unit.font_fixtures import write_font
 
 MODULE = "bambu_prints.engrave"
@@ -18,6 +22,7 @@ MODULE = "bambu_prints.engrave"
 LETTER_HEIGHT_WHEN_NONE_GIVEN = 6
 DEPTH_WHEN_NONE_GIVEN = 0.8
 WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
+FROM_THE_MIDDLE_OF_A_PIECE_OF_THE_JOINTED_BAR_TO_ITS_GAP = 15.1  # millimeters
 
 
 def only_part_in(project_path: Path) -> model_as_printed.Part:
@@ -45,13 +50,24 @@ class RunsEngrave:
     def _setup(self, tmp_path: Path, mocker: MockerFixture):
         self.engraved_path = tmp_path / "engraved.3mf"
         self.font_path = tmp_path / "font.ttf"
-        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK, "L": L_AS_TWO_BLOCKS})
+        letters = {
+            " ": SPACE,
+            "H": H_AS_ONE_BLOCK,
+            "I": I_FAR_FROM_ITS_NEIGHBORS,
+            "L": L_AS_TWO_BLOCKS,
+            "M": M_TOUCHING_ITS_NEIGHBORS,
+            "x": X_AS_ONE_BLOCK,
+        }
+        write_font(self.font_path, letters=letters)
         self.project_path = tmp_path / "project.3mf"  # for tests that change one of the fixtures first
         self.mocker = mocker
 
-    def _engrave(self, text: str, *options: str, project_path: Path, side: str | None = "top") -> None:
-        command_line = [MODULE, str(project_path), str(self.engraved_path), text]
-        command_line += ["--font", str(self.font_path), *options]
+    def _engrave(
+        self, text: str, *options: str, project_path: Path, side: str | None = "top", names_a_font: bool = True
+    ) -> None:
+        command_line = [MODULE, str(project_path), str(self.engraved_path), text, *options]
+        if names_a_font:
+            command_line += ["--font", str(self.font_path)]
         if side is not None:
             command_line += ["--side", side]
         _ = self.mocker.patch.object(sys, "argv", command_line)

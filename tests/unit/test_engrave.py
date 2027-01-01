@@ -1,3 +1,4 @@
+import itertools
 import math
 import operator
 import os
@@ -10,9 +11,11 @@ from xml.etree import ElementTree as ET
 import manifold3d
 import pytest
 import trimesh
+from fontTools import ttLib
 
 from bambu_prints import model_as_printed
 from tests.unit.engraving import DEPTH_WHEN_NONE_GIVEN
+from tests.unit.engraving import FROM_THE_MIDDLE_OF_A_PIECE_OF_THE_JOINTED_BAR_TO_ITS_GAP
 from tests.unit.engraving import LETTER_HEIGHT_WHEN_NONE_GIVEN
 from tests.unit.engraving import WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN
 from tests.unit.engraving import RunsEngrave
@@ -22,6 +25,7 @@ from tests.unit.engraving import only_part_in
 from tests.unit.engraving import sizes_of
 from tests.unit.font_fixtures import H_AS_ONE_BLOCK
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
+from tests.unit.font_fixtures import TOP_OF_A_LOW_LETTER
 from tests.unit.font_fixtures import LetterDrawn
 from tests.unit.font_fixtures import rectangle
 from tests.unit.font_fixtures import write_font
@@ -39,6 +43,7 @@ from tests.unit.project_fixtures import write_project
 from tests.unit.project_fixtures import xml
 
 REACH_OUT_OF_THE_PART = 1  # millimeters
+SMALLEST_GAP_BETWEEN_LETTERS = 0.8  # millimeters
 PATH = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
 UUID = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}UUID"
 LEFT_WHERE_IT_IS = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"  # the way Bambu Studio's settings write a placement
@@ -148,7 +153,8 @@ class TestWhenTextEngraved(RunsEngrave):
 
     def test_Given_letter_drawn_with_curves__Then_letter_taken_out_is_as_round(self):
         square = rectangle(left=0, bottom=0, right=TOP_OF_A_CAPITAL, top=TOP_OF_A_CAPITAL)
-        write_font(self.font_path, letters={"O": LetterDrawn([square], advance=TOP_OF_A_CAPITAL, rounded=True)})
+        letter_o = LetterDrawn([square], advance=TOP_OF_A_CAPITAL, rounded=True)
+        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK, "O": letter_o})
         volume_of_square = LETTER_HEIGHT_WHEN_NONE_GIVEN**2 * DEPTH_WHEN_NONE_GIVEN
 
         self._engrave("O", project_path=PAINTED_BOX_PROJECT)
@@ -477,3 +483,51 @@ class TestWhenTextEngraved(RunsEngrave):
         _, _, depth_of_letter = sizes_of(self._material_removed_from(PAINTED_BOX_PROJECT))
 
         assert depth_of_letter == pytest.approx(depth)
+
+    def test_When_a_phrase_has_its_word_break_on_a_joint__Then_engraved_across_the_pieces(self):
+        place = f"--at={FROM_THE_MIDDLE_OF_A_PIECE_OF_THE_JOINTED_BAR_TO_ITS_GAP},0"
+        letters_in_the_phrase = 2
+
+        self._engrave("I I", place, project_path=JOINTED_BAR_PROJECT)
+
+        assert len(self._material_removed_from(JOINTED_BAR_PROJECT).decompose()) == letters_in_the_phrase
+
+    def test_When_words_may_span_pieces__Then_word_engraved_across_a_joint(self):
+        place = f"--at={FROM_THE_MIDDLE_OF_A_PIECE_OF_THE_JOINTED_BAR_TO_ITS_GAP},0"
+        word = "II"
+
+        self._engrave(word, place, "--words-may-span-pieces", project_path=JOINTED_BAR_PROJECT)
+
+        assert len(self._material_removed_from(JOINTED_BAR_PROJECT).decompose()) == len(word)
+
+    def test_When_no_font_is_named__Then_letters_are_those_of_the_font_that_the_devcontainer_installs(self):
+        # The font is put in the place of the installed one, which is not there where these tests run in CI.
+        opened = self.mocker.patch.object(ttLib, ttLib.TTFont.__name__, return_value=ttLib.TTFont(self.font_path))
+
+        self._engrave("H", project_path=PAINTED_BOX_PROJECT, names_a_font=False)
+
+        opened.assert_called_once_with(Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"))
+
+    def test_When_text_has_only_low_letters__Then_they_are_as_much_lower_than_a_capital_as_in_the_font(self):
+        self._engrave("x", project_path=PAINTED_BOX_PROJECT)
+
+        _, height, _ = sizes_of(self._material_removed_from(PAINTED_BOX_PROJECT))
+
+        assert height == pytest.approx(LETTER_HEIGHT_WHEN_NONE_GIVEN * TOP_OF_A_LOW_LETTER / TOP_OF_A_CAPITAL)
+
+    def test_When_a_letter_height_is_asked_for__Then_capital_that_high(self):
+        letter_height = random.uniform(3, 12)
+
+        self._engrave("H", "--letter-height", str(letter_height), project_path=PAINTED_BOX_PROJECT)
+
+        _, height, _ = sizes_of(self._material_removed_from(PAINTED_BOX_PROJECT))
+
+        assert height == pytest.approx(letter_height)
+
+    def test_Given_letters_that_touch_in_the_font__Then_a_wall_left_between_them(self):
+        self._engrave("MM", project_path=PAINTED_BOX_PROJECT)
+
+        letters = self._material_removed_from(PAINTED_BOX_PROJECT).decompose()
+        gaps = [one.min_gap(other, LETTER_HEIGHT_WHEN_NONE_GIVEN) for one, other in itertools.pairwise(letters)]
+
+        assert gaps == [pytest.approx(SMALLEST_GAP_BETWEEN_LETTERS, abs=0.01)]
