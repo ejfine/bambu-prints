@@ -15,6 +15,7 @@ from tests.unit.engraving import RunsEngrave
 from tests.unit.engraving import material_of
 from tests.unit.engraving import only_part_in
 from tests.unit.engraving import sizes_of
+from tests.unit.font_fixtures import H_AS_ONE_BLOCK
 from tests.unit.font_fixtures import X_AS_ONE_BLOCK
 from tests.unit.font_fixtures import write_font
 from tests.unit.project_fixtures import FILAMENTS_FILE
@@ -23,6 +24,7 @@ from tests.unit.project_fixtures import PAINTED_BOX_PROJECT
 from tests.unit.project_fixtures import PLATE_FILE
 from tests.unit.project_fixtures import SETTINGS_FILE
 from tests.unit.project_fixtures import TWO_BOXES_PROJECT
+from tests.unit.project_fixtures import box_with_a_triangle_missing_from_its_skin
 from tests.unit.project_fixtures import files_of
 from tests.unit.project_fixtures import write_jointed_bar_project_with_other_meshes
 from tests.unit.project_fixtures import write_painted_box_project_with_a_bare_mesh_on_its_plate
@@ -261,3 +263,33 @@ class TestWhenTextCannotBeEngraved(RunsEngrave):
 
         with pytest.raises(SystemExit, match="beside piece 1"):
             self._engrave("H", f"--at={onto_the_other_piece},0", project_path=JOINTED_BAR_PROJECT)
+
+    def test_Given_font_that_holds_several_weights__Then_refused_with_its_path(self):
+        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK}, holds_several_weights=True)
+
+        with pytest.raises(SystemExit, match=f"{re.escape(str(self.font_path))} holds several weights"):
+            self._engrave("H", project_path=PAINTED_BOX_PROJECT)
+
+    def test_When_text_is_only_spaces__Then_refused_as_having_no_letters(self):
+        with pytest.raises(SystemExit, match="no letters"):
+            self._engrave("  ", project_path=PAINTED_BOX_PROJECT)
+
+    def test_Given_part_with_a_hole_in_its_skin__Then_refused_by_its_name(self):
+        write_jointed_bar_project_with_other_meshes(
+            bar=box_with_a_triangle_missing_from_its_skin((60, 40, 4)),
+            slab=trimesh.creation.box(extents=(1, 1, 1)),
+            path=self.project_path,
+            kind_of_slab="modifier_part",
+        )
+        name = only_part_in(self.project_path).name
+
+        with pytest.raises(SystemExit, match=f"{name} has a hole in its skin"):
+            self._engrave("H", project_path=self.project_path)
+
+    def test_When_the_depth_asked_for_is_nothing__Then_refused(self):
+        with pytest.raises(SystemExit, match=f"^{EXIT_STATUS_OF_A_REFUSED_COMMAND_LINE}$"):
+            self._engrave("H", "--depth", "0", project_path=PAINTED_BOX_PROJECT)
+
+    def test_When_the_letter_height_asked_for_is_below_zero__Then_refused(self):
+        with pytest.raises(SystemExit, match=f"^{EXIT_STATUS_OF_A_REFUSED_COMMAND_LINE}$"):
+            self._engrave("H", "--letter-height", "-6", project_path=PAINTED_BOX_PROJECT)

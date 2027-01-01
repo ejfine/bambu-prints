@@ -4,6 +4,7 @@ from pathlib import Path
 
 import manifold3d
 import pytest
+import trimesh
 from pytest_mock import MockerFixture
 
 from bambu_prints import model_as_printed
@@ -12,10 +13,12 @@ from tests.unit.font_fixtures import I_FAR_FROM_ITS_NEIGHBORS
 from tests.unit.font_fixtures import L_AS_TWO_BLOCKS
 from tests.unit.font_fixtures import M_TOUCHING_ITS_NEIGHBORS
 from tests.unit.font_fixtures import SPACE
+from tests.unit.font_fixtures import T_AS_TWO_CROSSING_STROKES
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
 from tests.unit.font_fixtures import WIDTH_OF_H
 from tests.unit.font_fixtures import X_AS_ONE_BLOCK
 from tests.unit.font_fixtures import write_font
+from tests.unit.project_fixtures import write_jointed_bar_project_with_other_meshes
 
 MODULE = "bambu_prints.engrave"
 # In millimeters, what the command promises for a text that is given neither.
@@ -45,9 +48,18 @@ def sizes_of(solid: manifold3d.Manifold) -> tuple[float, float, float]:
     return right - left, back - front, top - bottom
 
 
+def write_project_of_a_plate_a_hair_higher_right_of_its_middle(path: Path, *, higher_by: float) -> None:
+    write_jointed_bar_project_with_other_meshes(
+        bar=trimesh.creation.box(bounds=((-30, -20, -2), (30, 20, 2))),
+        slab=trimesh.creation.box(bounds=((0, -20, -2), (30, 20, 2 + higher_by))),
+        path=path,
+        kind_of_slab="normal_part",
+    )
+
+
 class RunsEngrave:
     @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path, mocker: MockerFixture):
+    def _setup(self, tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]):
         self.engraved_path = tmp_path / "engraved.3mf"
         self.font_path = tmp_path / "font.ttf"
         letters = {
@@ -56,11 +68,13 @@ class RunsEngrave:
             "I": I_FAR_FROM_ITS_NEIGHBORS,
             "L": L_AS_TWO_BLOCKS,
             "M": M_TOUCHING_ITS_NEIGHBORS,
+            "T": T_AS_TWO_CROSSING_STROKES,
             "x": X_AS_ONE_BLOCK,
         }
         write_font(self.font_path, letters=letters)
         self.project_path = tmp_path / "project.3mf"  # for tests that change one of the fixtures first
         self.mocker = mocker
+        self.capsys = capsys
 
     def _engrave(
         self, text: str, *options: str, project_path: Path, side: str | None = "top", names_a_font: bool = True

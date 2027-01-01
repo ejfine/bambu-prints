@@ -23,6 +23,8 @@ from tests.unit.engraving import material_of
 from tests.unit.engraving import middle_of
 from tests.unit.engraving import only_part_in
 from tests.unit.engraving import sizes_of
+from tests.unit.engraving import write_project_of_a_plate_a_hair_higher_right_of_its_middle
+from tests.unit.font_fixtures import AREA_OF_T
 from tests.unit.font_fixtures import H_AS_ONE_BLOCK
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
 from tests.unit.font_fixtures import TOP_OF_A_LOW_LETTER
@@ -462,12 +464,7 @@ class TestWhenTextEngraved(RunsEngrave):
         assert (first, last) == (mesh_of_the_box, object_on_the_plate)
 
     def test_Given_surface_rough_by_less_than_half_a_print_layer__Then_letter_taken_out_all_the_same(self):
-        roughness = 0.09
-        plate = trimesh.creation.box(extents=(60, 40, 4))
-        a_hair_higher_under_half_of_the_letter = trimesh.creation.box(bounds=((0, -20, -2), (30, 20, 2 + roughness)))
-        write_jointed_bar_project_with_other_meshes(
-            bar=plate, slab=a_hair_higher_under_half_of_the_letter, path=self.project_path, kind_of_slab="normal_part"
-        )
+        write_project_of_a_plate_a_hair_higher_right_of_its_middle(self.project_path, higher_by=0.09)
 
         self._engrave("H", project_path=self.project_path)
 
@@ -543,3 +540,12 @@ class TestWhenTextEngraved(RunsEngrave):
         assert sizes_of(self._material_removed_from(self.project_path)) == pytest.approx(
             (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
         )
+
+    def test_Given_letter_whose_strokes_cross__Then_it_is_cut_once_where_they_do(self):
+        area_of_letter = AREA_OF_T * (LETTER_HEIGHT_WHEN_NONE_GIVEN / TOP_OF_A_CAPITAL) ** 2
+
+        self._engrave("T", project_path=PAINTED_BOX_PROJECT)
+
+        volume_of_letter = self._material_removed_from(PAINTED_BOX_PROJECT).volume()
+
+        assert volume_of_letter == pytest.approx(area_of_letter * DEPTH_WHEN_NONE_GIVEN)

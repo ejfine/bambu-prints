@@ -26,6 +26,15 @@ WIDTH_OF_H = 400
 H_AS_ONE_BLOCK = LetterDrawn(
     strokes=[rectangle(left=100, bottom=0, right=100 + WIDTH_OF_H, top=TOP_OF_A_CAPITAL)], advance=600
 )
+T_AS_TWO_CROSSING_STROKES = LetterDrawn(
+    strokes=[
+        rectangle(left=250, bottom=0, right=350, top=TOP_OF_A_CAPITAL),
+        rectangle(left=100, bottom=500, right=500, top=TOP_OF_A_CAPITAL),
+    ],
+    advance=600,
+)
+# The upright stroke up to the other one, and that one whole.
+AREA_OF_T = 100 * 500 + 400 * (TOP_OF_A_CAPITAL - 500)
 # An upright bar at the left and a foot to the right of it, so that it shows when it is turned over.
 WIDTH_OF_THE_BAR_OF_L = 100
 L_AS_TWO_BLOCKS = LetterDrawn(
@@ -47,7 +56,7 @@ I_FAR_FROM_ITS_NEIGHBORS = LetterDrawn(
 )
 
 
-def write_font(path: Path, *, letters: dict[str, LetterDrawn]) -> None:
+def write_font(path: Path, *, letters: dict[str, LetterDrawn], holds_several_weights: bool = False) -> None:
     # Every font has to hold a letter called .notdef, which stands for the letters it does not have.
     drawn = {".notdef": LetterDrawn(strokes=[], advance=600)}
     name_of_letter: dict[int, str] = {}
@@ -79,4 +88,7 @@ def write_font(path: Path, *, letters: dict[str, LetterDrawn]) -> None:
     font.setupNameTable({})
     font.setupOS2()
     font.setupPost()
+    if holds_several_weights:
+        lightest, regular, heaviest = 200, 200, 900
+        font.setupFvar(axes=[("wght", lightest, regular, heaviest, "Weight")], instances=[])
     font.save(path)

@@ -3,9 +3,10 @@
 `read_parts(model_path)` gives one `Part` for each thing that would come off the printer's plate: its name, which
 plate it is on where the file has plates, its pieces (the separate bodies it is made of, each a mesh where the file
 places it, with the filament of each of its triangles and the colors of the filaments where the file says), how many
-negative parts were cut away from it, and how many fragments were left out of it. A part that holds nothing printable,
-such as an object made only of a modifier, has no pieces. A module in this package that needs to know what a model
-file really holds imports this module instead of reading the file itself:
+negative parts were cut away from it, and how many fragments were left out of it. A part of a Bambu Studio project also
+says which object of the project it is and where the project places that, for code that changes the project. A part
+that holds nothing printable, such as an object made only of a modifier, has no pieces. A module in this package that
+needs to know what a model file really holds imports this module instead of reading the file itself:
 
     from bambu_prints import model_as_printed
 
