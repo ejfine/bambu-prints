@@ -26,6 +26,15 @@ WIDTH_OF_H = 400
 H_AS_ONE_BLOCK = LetterDrawn(
     strokes=[rectangle(left=100, bottom=0, right=100 + WIDTH_OF_H, top=TOP_OF_A_CAPITAL)], advance=600
 )
+# An upright bar at the left and a foot to the right of it, so that it shows when it is turned over.
+WIDTH_OF_THE_BAR_OF_L = 100
+L_AS_TWO_BLOCKS = LetterDrawn(
+    strokes=[
+        rectangle(left=100, bottom=0, right=100 + WIDTH_OF_THE_BAR_OF_L, top=TOP_OF_A_CAPITAL),
+        rectangle(left=100 + WIDTH_OF_THE_BAR_OF_L, bottom=0, right=500, top=200),
+    ],
+    advance=600,
+)
 
 
 def write_font(path: Path, *, letters: dict[str, LetterDrawn]) -> None:

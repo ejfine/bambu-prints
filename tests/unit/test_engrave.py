@@ -1,8 +1,12 @@
+import math
 import os
+import random
 import runpy
 import sys
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
+from xml.etree import ElementTree as ET
 
 import manifold3d
 import pytest
@@ -10,6 +14,7 @@ from pytest_mock import MockerFixture
 
 from bambu_prints import model_as_printed
 from tests.unit.font_fixtures import H_AS_ONE_BLOCK
+from tests.unit.font_fixtures import L_AS_TWO_BLOCKS
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
 from tests.unit.font_fixtures import WIDTH_OF_H
 from tests.unit.font_fixtures import LetterDrawn
@@ -18,7 +23,12 @@ from tests.unit.font_fixtures import write_font
 from tests.unit.project_fixtures import JOINTED_BAR_PROJECT
 from tests.unit.project_fixtures import MESHES_FILE
 from tests.unit.project_fixtures import PAINTED_BOX_PROJECT
+from tests.unit.project_fixtures import PLATE_FILE
+from tests.unit.project_fixtures import SETTINGS_FILE
+from tests.unit.project_fixtures import TWO_BOXES_PROJECT
 from tests.unit.project_fixtures import files_of
+from tests.unit.project_fixtures import write_painted_box_project_placed
+from tests.unit.project_fixtures import write_project
 from tests.unit.project_fixtures import xml
 
 MODULE = "bambu_prints.engrave"
@@ -26,6 +36,9 @@ MODULE = "bambu_prints.engrave"
 LETTER_HEIGHT_WHEN_NONE_GIVEN = 6
 DEPTH_WHEN_NONE_GIVEN = 0.8
 REACH_OUT_OF_THE_PART = 1  # millimeters
+PATH = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
+UUID = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}UUID"
+LEFT_WHERE_IT_IS = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"  # the way Bambu Studio's settings write a placement
 # A curve that a TrueType font draws in the corner of a square cuts a 24th of the square's area off.
 SHARE_OF_A_SQUARE_LEFT_BY_ROUNDING_ITS_CORNERS = 1 - 4 / 24
 
@@ -61,16 +74,61 @@ def _compression_by_file_in(project_path: Path) -> dict[str, int]:
         return {stored.filename: stored.compress_type for stored in project.infolist()}
 
 
+def _numbers_of_the_objects_in(project_path: Path) -> list[str]:
+    model_files = [content for name, content in files_of(project_path).items() if name.endswith(".model")]
+    return [
+        stored.attrib["id"] for content in model_files for stored in xml(content).iterfind("{*}resources/{*}object")
+    ]
+
+
+class MeshesListed(NamedTuple):
+    in_the_object: list[str]
+    in_the_settings: list[str]
+
+
+def _meshes_listed_in(project_path: Path) -> MeshesListed:
+    files = files_of(project_path)
+    components = xml(files[PLATE_FILE]).iterfind("{*}resources/{*}object/{*}components/{*}component")
+    parts = xml(files[SETTINGS_FILE]).iterfind("object/part")
+    return MeshesListed(
+        in_the_object=[component.attrib["objectid"] for component in components],
+        in_the_settings=[part.attrib["id"] for part in parts],
+    )
+
+
+def _settings_of_the_last_part_in(project_path: Path) -> ET.Element:
+    *_, last_part = xml(files_of(project_path)[SETTINGS_FILE]).iterfind("object/part")
+    return last_part
+
+
+def _last_id_of(kind: str, *, file: bytes) -> str:
+    *_, last = xml(file).iterfind(f"{{*}}resources/{{*}}object/{kind}")
+    return last.attrib[UUID]
+
+
+def _id_after(previous: str) -> str:
+    # Bambu Studio counts on in the first eight hexadecimal digits and keeps the rest
+    return f"{int(previous[:8], 16) + 1:08x}{previous[8:]}"
+
+
+def _bar_is_left_of_the_middle(letter_l: manifold3d.Manifold) -> bool:
+    middle, _ = _middle_of(letter_l)
+    left_half = letter_l.trim_by_plane((-1, 0, 0), -middle)
+    return left_half.volume() > letter_l.volume() / 2
+
+
 class TestWhenTextEngraved:
     @pytest.fixture(autouse=True)
     def _setup(self, tmp_path: Path, mocker: MockerFixture):
         self.engraved_path = tmp_path / "engraved.3mf"
         self.font_path = tmp_path / "font.ttf"
-        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK})
+        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK, "L": L_AS_TWO_BLOCKS})
+        self.project_path = tmp_path / "project.3mf"  # for tests that change one of the fixtures first
         self.mocker = mocker
 
-    def _engrave(self, text: str, *, project_path: Path) -> None:
-        command_line = [MODULE, str(project_path), str(self.engraved_path), text, "--font", str(self.font_path)]
+    def _engrave(self, text: str, *options: str, project_path: Path) -> None:
+        command_line = [MODULE, str(project_path), str(self.engraved_path), text]
+        command_line += ["--font", str(self.font_path), *options]
         _ = self.mocker.patch.object(sys, "argv", command_line)
         _ = runpy.run_module(MODULE, run_name="__main__")
 
@@ -155,3 +213,132 @@ class TestWhenTextEngraved:
         self._engrave("H", project_path=JOINTED_BAR_PROJECT)
 
         assert _compression_by_file_in(self.engraved_path) == _compression_by_file_in(JOINTED_BAR_PROJECT)
+
+    def test_Given_mesh_that_nothing_on_the_plate_uses__Then_number_of_the_new_mesh_is_not_its_number(self):
+        files = files_of(PAINTED_BOX_PROJECT)
+        [object_on_the_plate] = xml(files[PLATE_FILE]).iterfind("{*}resources/{*}object")
+        next_number = int(object_on_the_plate.attrib["id"]) + 1
+        unused_mesh = xml(files[MESHES_FILE])
+        [stored] = unused_mesh.iterfind("{*}resources/{*}object")
+        stored.set("id", str(next_number))
+        files["3D/Objects/object_2.model"] = ET.tostring(unused_mesh)
+        write_project(files, path=self.project_path)
+
+        self._engrave("H", project_path=self.project_path)
+
+        numbers = _numbers_of_the_objects_in(self.engraved_path)
+
+        assert len(numbers) == len(_numbers_of_the_objects_in(self.project_path)) + 1
+        assert sorted(numbers) == sorted(set(numbers))
+
+    def test_Then_negative_part_is_listed_last(self):
+        before = _meshes_listed_in(JOINTED_BAR_PROJECT)
+
+        self._engrave("H", project_path=JOINTED_BAR_PROJECT)
+
+        *_, new_mesh = _numbers_of_the_objects_in(self.engraved_path)
+
+        assert _meshes_listed_in(self.engraved_path) == MeshesListed(
+            in_the_object=[*before.in_the_object, new_mesh], in_the_settings=[*before.in_the_settings, new_mesh]
+        )
+
+    def test_Then_negative_part_has_a_name_that_does_not_repeat_the_text(self):
+        self._engrave("H", project_path=PAINTED_BOX_PROJECT)
+
+        entries = _settings_of_the_last_part_in(self.engraved_path).iterfind("metadata")
+
+        assert {entry.attrib["key"]: entry.attrib["value"] for entry in entries} == {
+            "name": "engraving",
+            "matrix": LEFT_WHERE_IT_IS,
+        }
+
+    def test_Then_mesh_of_the_negative_part_is_described_like_any_other(self):
+        # both are blocks of as many triangles
+        [of_the_box] = _settings_of_the_last_part_in(PAINTED_BOX_PROJECT).iterfind("mesh_stat")
+
+        self._engrave("H", project_path=PAINTED_BOX_PROJECT)
+
+        described = _settings_of_the_last_part_in(self.engraved_path).iterfind("mesh_stat")
+
+        assert [mesh.attrib for mesh in described] == [of_the_box.attrib]
+
+    def test_Then_negative_part_has_the_id_after_the_last_part_of_the_object(self):
+        component = "{*}components/{*}component"
+        id_before = _last_id_of(component, file=files_of(JOINTED_BAR_PROJECT)[PLATE_FILE])
+
+        self._engrave("H", project_path=JOINTED_BAR_PROJECT)
+
+        new_id = _last_id_of(component, file=files_of(self.engraved_path)[PLATE_FILE])
+
+        assert new_id == _id_after(id_before)
+
+    def test_Then_mesh_of_the_negative_part_has_the_id_after_the_last_mesh(self):
+        id_before = _last_id_of(".", file=files_of(JOINTED_BAR_PROJECT)[MESHES_FILE])
+
+        self._engrave("H", project_path=JOINTED_BAR_PROJECT)
+
+        new_id = _last_id_of(".", file=files_of(self.engraved_path)[MESHES_FILE])
+
+        assert new_id == _id_after(id_before)
+
+    def test_Given_two_parts_that_share_a_mesh__When_one_of_them_named__Then_only_that_one_engraved(self):
+        before = model_as_printed.read_parts(str(TWO_BOXES_PROJECT))
+        _, second_of_the_wide_boxes, _ = [part.name for part in before]
+
+        self._engrave("H", "--part", second_of_the_wide_boxes, project_path=TWO_BOXES_PROJECT)
+
+        after = model_as_printed.read_parts(str(self.engraved_path))
+
+        assert [part.negative_parts - was.negative_parts for part, was in zip(after, before, strict=True)] == [0, 1, 0]
+
+    def test_Given_parts_with_their_meshes_in_files_of_their_own__Then_mesh_added_to_the_file_of_the_named_part(self):
+        *_, tall_box = [part.name for part in model_as_printed.read_parts(str(TWO_BOXES_PROJECT))]
+        files_before = files_of(TWO_BOXES_PROJECT)
+        *_, component = xml(files_before[PLATE_FILE]).iterfind("{*}resources/{*}object/{*}components/{*}component")
+        file_of_the_tall_box = component.attrib[PATH].removeprefix("/")
+
+        self._engrave("H", "--part", tall_box, project_path=TWO_BOXES_PROJECT)
+
+        files_after = files_of(self.engraved_path)
+
+        assert {name for name in files_after if files_after[name] != files_before[name]} == {
+            PLATE_FILE,
+            SETTINGS_FILE,
+            file_of_the_tall_box,
+        }
+
+    def test_Given_several_objects__Then_negative_part_has_the_id_after_the_last_part_of_its_own(self):
+        first_part, *_ = [part.name for part in model_as_printed.read_parts(str(TWO_BOXES_PROJECT))]
+        first_object, *_ = xml(files_of(TWO_BOXES_PROJECT)[PLATE_FILE]).iterfind("{*}resources/{*}object")
+        [only_component] = first_object.iterfind("{*}components/{*}component")
+
+        self._engrave("H", "--part", first_part, project_path=TWO_BOXES_PROJECT)
+
+        first_object, *_ = xml(files_of(self.engraved_path)[PLATE_FILE]).iterfind("{*}resources/{*}object")
+        *_, new_component = first_object.iterfind("{*}components/{*}component")
+
+        assert new_component.attrib[UUID] == _id_after(only_component.attrib[UUID])
+
+    def test_Given_object_scaled_and_turned__Then_letter_upright_and_as_large_as_asked(self):
+        scale = random.uniform(1.1, 2)
+        turn = math.radians(random.uniform(10, 80))
+        along, across = scale * math.cos(turn), scale * math.sin(turn)
+        placement = [along, across, 0, -across, along, 0, 0, 0, scale, 128, 128, 5 * scale]
+        write_painted_box_project_placed(placement, path=self.project_path)
+        width_of_letter = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
+
+        self._engrave("H", project_path=self.project_path)
+
+        left, front, bottom, right, back, top = self._material_removed_from(self.project_path).bounding_box()
+
+        assert (right - left, back - front, top - bottom) == pytest.approx(
+            (width_of_letter, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        )
+
+    def test_Given_object_mirrored__Then_letter_is_not(self):
+        mirrored_in_x = [-1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 128, 5]
+        write_painted_box_project_placed(mirrored_in_x, path=self.project_path)
+
+        self._engrave("L", project_path=self.project_path)
+
+        assert _bar_is_left_of_the_middle(self._material_removed_from(self.project_path))

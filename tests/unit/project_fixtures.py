@@ -40,6 +40,12 @@ FILAMENTS_FILE = "Metadata/project_settings.config"
 COLORS_IN_FILAMENTS_FILE = "filament_colour"  # spellchecker:disable-line
 
 
+# A project names its elements without a prefix and its additions with "p". Python would otherwise make prefixes up when
+# it writes a changed file back, and the copies would not look like anything that Bambu Studio writes.
+ET.register_namespace("", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02")
+ET.register_namespace("p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06")
+
+
 def files_of(project_path: Path) -> dict[str, bytes]:
     with zipfile.ZipFile(project_path) as project:
         return {name: project.read(name) for name in project.namelist()}
@@ -139,4 +145,14 @@ def write_two_boxes_project_with_its_tall_box_on_a_second_plate(path: Path) -> N
     first_plate.remove(tall_box)
     settings.insert(list(settings).index(first_plate) + 1, second_plate)
     files[SETTINGS_FILE] = ET.tostring(settings)
+    write_project(files, path=path)
+
+
+def write_painted_box_project_placed(placement: Sequence[float], *, path: Path) -> None:
+    # A placement is twelve numbers: three rows that turn and scale the object, then the move onto the plate.
+    files = files_of(PAINTED_BOX_PROJECT)
+    plate = xml(files[PLATE_FILE])
+    [item] = plate.iterfind("{*}build/{*}item")
+    item.set("transform", " ".join(str(number) for number in placement))
+    files[PLATE_FILE] = ET.tostring(plate)
     write_project(files, path=path)

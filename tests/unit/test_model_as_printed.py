@@ -1,14 +1,13 @@
 import random
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
 import pytest
 
 from bambu_prints import model_as_printed
-from tests.unit.project_fixtures import PAINTED_BOX_PROJECT
 from tests.unit.project_fixtures import PLATE_FILE
+from tests.unit.project_fixtures import TWO_BOXES_PROJECT
 from tests.unit.project_fixtures import files_of
-from tests.unit.project_fixtures import write_project
+from tests.unit.project_fixtures import write_painted_box_project_placed
 from tests.unit.project_fixtures import xml
 
 
@@ -23,12 +22,7 @@ class TestWhenPartsRead:
         wider, deeper, higher = (random.uniform(0.5, 2) for _ in "xyz")
         x, y, z = (random.uniform(1, 200) for _ in "xyz")
         project_path = tmp_path / "scaled_and_moved.3mf"
-        files = files_of(PAINTED_BOX_PROJECT)
-        plate = xml(files[PLATE_FILE])
-        [item] = plate.iterfind("{*}build/{*}item")
-        item.set("transform", f"{wider} 0 0 0 {deeper} 0 0 0 {higher} {x} {y} {z}")
-        files[PLATE_FILE] = ET.tostring(plate)
-        write_project(files, path=project_path)
+        write_painted_box_project_placed([wider, 0, 0, 0, deeper, 0, 0, 0, higher, x, y, z], path=project_path)
 
         [part] = model_as_printed.read_parts(str(project_path))
 
@@ -39,3 +33,12 @@ class TestWhenPartsRead:
             [0, 0, pytest.approx(higher), pytest.approx(z)],
             [0, 0, 0, 1],
         ]
+
+    def test_Given_project_with_several_objects__Then_each_part_has_the_number_of_its_object(self):
+        items = xml(files_of(TWO_BOXES_PROJECT)[PLATE_FILE]).iterfind("{*}build/{*}item")
+
+        parts = model_as_printed.read_parts(str(TWO_BOXES_PROJECT))
+
+        objects = [part.project_object for part in parts if part.project_object is not None]
+
+        assert [project_object.number for project_object in objects] == [item.attrib["objectid"] for item in items]

@@ -88,6 +88,7 @@ class _Solid(NamedTuple):
 
 
 class ProjectObject(NamedTuple):
+    number: str  # what the files of the project call the object by
     placement: NDArray[np.float64]  # the 4 by 4 matrix that takes a point of the object to its place on the plate
 
 
@@ -399,7 +400,7 @@ def _parts_of_bambu_studio_project(project: zipfile.ZipFile, *, scene: trimesh.S
         parts.append(
             Part(
                 name=name,
-                project_object=ProjectObject(placement=_placement(item)),
+                project_object=ProjectObject(number=item.attrib["objectid"], placement=_placement(item)),
                 plate=plate,
                 pieces=pieces,
                 negative_parts=len(cutters),
