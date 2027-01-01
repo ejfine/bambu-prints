@@ -22,10 +22,12 @@ among those given and its file.
 
 `uv run python -m bambu_prints.job_file project PROJECT.3mf` slices a project as it is, such as a download or one saved
 from Bambu Studio, for the printer it was made for. `--switch-to-p2s` slices it for the P2S instead, with the P2S's
-own process and filaments, keeping the settings that the project lists as changed. Only then can `--plate NAME` name
-the build plate, which is the Textured PEI Plate otherwise. A project that is for the P2S already is not switched: it is
-sliced as it is, on its own plate, and naming one with `--plate` is refused. A file that is not a complete project is
-refused, with what to do about it, and so is a model without a project around it, which belongs to `parts`.
+own process and filaments, keeping the settings that the project lists as changed. The purge between filaments is worked
+out again for the P2S, as Bambu Studio does when the printer changes, so the grams are those the desktop will show. Only
+with the switch can `--plate NAME` name the build plate, which is the Textured PEI Plate otherwise. A project that is
+for the P2S already is not switched: it is sliced as it is, on its own plate, and naming one with `--plate` is refused.
+A file that is not a complete project is refused, with what to do about it, and so is a model without a project around
+it, which belongs to `parts`.
 
 Each prints a JSON list with one entry for every plate, and every plate is a print job of its own. An entry holds:
 
@@ -104,6 +106,7 @@ class _HowPlateWasSliced(TypedDict):
 
 class _ProjectSettings(TypedDict):
     printer_settings_id: str
+    # A project can lack this list. In what the slicer exports it is always there, filled in by the slicer.
     filament_colour: list[str]  # spellchecker:disable-line
     different_settings_to_system: list[str]
 
@@ -492,13 +495,18 @@ def _options_to_switch_to_p2s(project_path: Path, *, plate: str | None) -> list[
     # The printer alone would leave the project with the process and the filaments of the printer it was made for.
     # Brought up to date, the project gets the P2S's own process of the same layer height, which keeps the settings the
     # project lists as changed, and filaments to estimate with.
-    return [
+    options = [
         f"--load-settings={_preset('machine', MACHINE)}",
         "--uptodate",
         "--switch-process",
         "--estimate-mode",
         f"--curr-bed-type={plate}",
     ]
+    # The slicer works the purge between filaments out again only when it is given their colors, even if those are the
+    # project's own: without them the project would keep the purge of the printer it was made for.
+    if "filament_colour" in settings:  # spellchecker:disable-line
+        options.append(f"--filament-colour={';'.join(settings['filament_colour'])}")  # spellchecker:disable-line
+    return options
 
 
 def _slice_project(

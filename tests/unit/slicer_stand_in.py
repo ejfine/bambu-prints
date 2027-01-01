@@ -47,7 +47,8 @@ ERROR_OF_A_RUN_THAT_WORKED = "Success."  # what the slicer, and so the stand-in,
 # - It refuses filament numbers when the first file is a 3MF, a filament number beyond the filaments loaded, a
 #   printer without a process and a file that is not there, each with the exit status of the real one, an error in
 #   result.json, and a line written as output and another as errors.
-# - A 3MF without its settings file ends it without a word.
+# - A 3MF without its settings file ends it without a word. One whose settings list no filament colors has a single
+#   green one.
 # - A printer loaded for a project becomes the project's printer. With --estimate-mode it refuses one of the name that
 #   the project's printer has already.
 # - A plate of a project can have a print sequence of its own, which goes before the one in the project's settings.
@@ -122,7 +123,7 @@ if given[0].endswith(".3mf"):
         files = {name: project.read(name) for name in project.namelist()}
     if SETTINGS not in files:
         end(245, None)
-    settings = json.loads(files[SETTINGS])
+    settings = {"filament_colour": ["#00AE42"]} | json.loads(files[SETTINGS])  # spellchecker:disable-line
     if "estimate-mode" in options and settings["printer_settings_id"] in [machine["name"] for machine in machines]:
         explanation = "estimate_mode requires a machine switch via --load_settings"
         refuse(-2, "Invalid parameters to the slicer.", explanation)

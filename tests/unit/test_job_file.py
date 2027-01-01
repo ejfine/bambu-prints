@@ -410,10 +410,13 @@ class TestWhenPartsRun(WithSlicerStoodIn):
 
 
 class TestWhenProjectRun(WithSlicerStoodIn):
-    def _project_made_for(self, printer: str, *, print_sequence: str = "by layer") -> Path:
+    def _project_made_for(
+        self, printer: str, *, print_sequence: str = "by layer", colors: list[str] | None = None
+    ) -> Path:
         # with no more in it than the settings that the stand-in and the script read from a project
-        [color] = colors_that_differ(1)
-        settings = {"printer_settings_id": printer, "print_sequence": print_sequence, COLORS_IN_FILAMENTS_FILE: [color]}
+        if colors is None:
+            colors = colors_that_differ(1)
+        settings = {"printer_settings_id": printer, "print_sequence": print_sequence, COLORS_IN_FILAMENTS_FILE: colors}
         project_path = self.folder / f"{uuid.uuid4()}.3mf"
         write_project({PROJECT_SETTINGS_FILE: json.dumps(settings).encode()}, path=project_path)
         return project_path
@@ -543,6 +546,32 @@ class TestWhenProjectRun(WithSlicerStoodIn):
         [slicing] = self._slicer_calls()
 
         assert slicing.options["curr-bed-type"] == plate
+
+    def test_Given_project_of_several_colors_made_for_another_printer__When_switch_to_the_P2S_asked_for__Then_slicer_given_those_colors_in_their_order(
+        self,
+    ):
+        colors = colors_that_differ(3)
+        project_path = self._project_made_for(str(uuid.uuid4()), colors=colors)
+
+        _ = self._project_run(project_path, "--switch-to-p2s")
+
+        [slicing] = self._slicer_calls()
+
+        assert slicing.options.get("filament-colour") == ";".join(colors)  # spellchecker:disable-line
+
+    def test_Given_project_without_a_list_of_colors_made_for_another_printer__When_switch_to_the_P2S_asked_for__Then_sliced_without_giving_the_slicer_any_colors(
+        self,
+    ):
+        project_path = self._project_made_for(str(uuid.uuid4()))
+        settings = json.loads(files_of(project_path)[PROJECT_SETTINGS_FILE])
+        del settings[COLORS_IN_FILAMENTS_FILE]
+        write_project({PROJECT_SETTINGS_FILE: json.dumps(settings).encode()}, path=project_path)
+
+        _ = self._project_run(project_path, "--switch-to-p2s")
+
+        [slicing] = self._slicer_calls()
+
+        assert "filament-colour" not in slicing.options  # spellchecker:disable-line
 
     def test_Given_project_made_for_the_P2S__When_switch_to_the_P2S_asked_for__Then_sliced_with_nothing_about_it_changed(
         self,
