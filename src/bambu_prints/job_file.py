@@ -24,8 +24,8 @@ among those given and its file.
 from Bambu Studio, for the printer it was made for. `--switch-to-p2s` slices it for the P2S instead, with the P2S's
 own process and filaments, keeping the settings that the project lists as changed. Only then can `--plate NAME` name
 the build plate, which is the Textured PEI Plate otherwise. A project that is for the P2S already is not switched: it is
-sliced as it is, on its own plate, even when `--plate` names another. A file that is not a complete project is refused,
-with what to do about it, and so is a model without a project around it, which belongs to `parts`.
+sliced as it is, on its own plate, and naming one with `--plate` is refused. A file that is not a complete project is
+refused, with what to do about it, and so is a model without a project around it, which belongs to `parts`.
 
 Each prints a JSON list with one entry for every plate, and every plate is a print job of its own. An entry holds:
 
@@ -223,6 +223,14 @@ class _PlateWithoutSwitchError(SystemExit):
         super().__init__(
             f"{plate} cannot be used: a project that is sliced as it is keeps its own plate. A plate is only named "
             "together with --switch-to-p2s."
+        )
+
+
+class _PlateOfP2sProjectError(SystemExit):
+    def __init__(self, plate: str, *, project_path: Path) -> None:
+        super().__init__(
+            f"{project_path} is already for the P2S, so nothing is switched and its plate stays as the project has it. "
+            f"{plate} cannot be used: leave out --plate, or change the plate in Bambu Studio and save the project."
         )
 
 
@@ -437,6 +445,8 @@ def _check_every_part_is_on_a_plate(
             without_room.append(
                 f"{names_without_room.count(name)} of the {names.count(name)} files named {Path(name).stem}"
             )
+    # a tab in a file's name, for one, is read from the project as a space, and then no file given has that name
+    without_room.extend(f"the part that the slicer calls {name}" for name in names_without_room if name not in names)
     raise _NoRoomError(list(dict.fromkeys(without_room)), by_object=by_object)
 
 
@@ -470,6 +480,27 @@ def _slice_parts(
     return plates
 
 
+def _options_to_switch_to_p2s(project_path: Path, *, plate: str | None) -> list[str]:
+    with zipfile.ZipFile(project_path) as project:
+        settings = cast(_ProjectSettings, json.loads(project.read(PROJECT_SETTINGS)))  # as explained in _slice
+    if settings["printer_settings_id"] == MACHINE:  # the slicer refuses to switch to the printer it finds there
+        if plate is not None:
+            raise _PlateOfP2sProjectError(plate, project_path=project_path)
+        return []
+    if plate is None:
+        plate = PLATE_WHEN_NONE_GIVEN
+    # The printer alone would leave the project with the process and the filaments of the printer it was made for.
+    # Brought up to date, the project gets the P2S's own process of the same layer height, which keeps the settings the
+    # project lists as changed, and filaments to estimate with.
+    return [
+        f"--load-settings={_preset('machine', MACHINE)}",
+        "--uptodate",
+        "--switch-process",
+        "--estimate-mode",
+        f"--curr-bed-type={plate}",
+    ]
+
+
 def _slice_project(
     project_path: Path, *, switch_to_p2s: bool, plate: str | None, folder: Path
 ) -> list[dict[str, object]]:
@@ -488,21 +519,7 @@ def _slice_project(
         raise _IncompleteProjectError(project_path)
     options: list[str] = []
     if switch_to_p2s:
-        if plate is None:
-            plate = PLATE_WHEN_NONE_GIVEN
-        with zipfile.ZipFile(project_path) as project:
-            settings = cast(_ProjectSettings, json.loads(project.read(PROJECT_SETTINGS)))  # as explained in _slice
-        if settings["printer_settings_id"] != MACHINE:  # the slicer refuses to switch to the printer it finds there
-            # The printer alone would leave the project with the process and the filaments of the printer it was made
-            # for. Brought up to date, the project gets the P2S's own process of the same layer height, which keeps
-            # the settings the project lists as changed, and filaments to estimate with.
-            options = [
-                f"--load-settings={_preset('machine', MACHINE)}",
-                "--uptodate",
-                "--switch-process",
-                "--estimate-mode",
-                f"--curr-bed-type={plate}",
-            ]
+        options = _options_to_switch_to_p2s(project_path, plate=plate)
     elif plate is not None:
         raise _PlateWithoutSwitchError(plate)
     return _slice(project_path, *options, folder=folder)

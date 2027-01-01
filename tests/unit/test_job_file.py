@@ -356,6 +356,28 @@ class TestWhenPartsRun(WithSlicerStoodIn):
 
         assert "by layer" in str(exit_info.value.code)
 
+    def test_Given_slicer_has_no_room_for_a_3mf_part__Then_refused_by_the_path_given(self):
+        model_path = self.folder / f"{uuid.uuid4()}.3mf"
+        write_3mf_of_a_box(random.sample(range(1, 100), k=3), path=model_path)
+        [color] = colors_that_differ(1)
+        self._slicer_will_report(plate_sliced(), positions_without_room=[1])
+
+        with pytest.raises(SystemExit, match=re.escape(str(model_path))):
+            _ = self._parts_run(PartGiven(model_path, color))
+
+    def test_Given_slicer_has_no_room_for_a_part_with_a_tab_in_its_file_name__Then_refused_by_the_name_read_from_the_slicers_project(
+        self,
+    ):
+        # the slicer writes the tab into its project as it is, where reading XML makes a space of it
+        first_word, second_word = str(uuid.uuid4()), str(uuid.uuid4())
+        model_path = self.folder / f"{first_word}\t{second_word}.stl"
+        _ = model_path.write_bytes(uuid.uuid4().bytes)
+        [color] = colors_that_differ(1)
+        self._slicer_will_report(plate_sliced(), positions_without_room=[1])
+
+        with pytest.raises(SystemExit, match=rf"{first_word} {second_word}\.stl"):
+            _ = self._parts_run(PartGiven(model_path, color))
+
     def test_Given_slicer_has_no_room_for_the_first_and_the_last_of_three_parts__Then_refused_by_the_positions_and_the_paths_of_both(
         self,
     ):
@@ -534,6 +556,16 @@ class TestWhenProjectRun(WithSlicerStoodIn):
         [slicing] = self._slicer_calls()
 
         assert set(slicing.options) == OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS
+
+    def test_Given_project_made_for_the_P2S__When_switch_to_the_P2S_asked_for_with_a_plate_named__Then_refused_by_the_project_and_that_plate(
+        self,
+    ):
+        plate = f"{uuid.uuid4()} plate"  # in two words, as the real names of plates are
+        name_of_p2s = Path(P2S_MACHINE_PRESET).stem  # a project names its printer as Bambu Studio names the preset
+        project_path = self._project_made_for(name_of_p2s)
+
+        with pytest.raises(SystemExit, match=rf"{re.escape(str(project_path))}.*{re.escape(plate)}"):
+            _ = self._project_run(project_path, "--switch-to-p2s", "--plate", plate)
 
     # the stand-in does nothing about these options, so what it was asked is all that can be seen here
     @pytest.mark.parametrize(
