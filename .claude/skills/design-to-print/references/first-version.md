@@ -23,10 +23,11 @@ Model sites do not hand files to this session, so the user downloads and you tak
    one of many. Read the check with the design in mind. A jointed toy is meant to be several pieces with small gaps
    between them, and many are stored as one solid body plus cutter shapes that Bambu Studio cuts away when
    slicing, so the plain shape in the file is not what gets printed; the check reports the pieces and gaps after
-   those cuts. For a download, a slice without errors is what shows it will print.
-
-Most downloads were prepared for some other Bambu printer. That is fine: the slicing file covers preparing them for
-the P2S.
+   those cuts.
+6. Slice it: `uv run python -m bambu_prints.job_file project <file>`. For a download, a slice without errors is what
+   shows it will print. The result names the printer the file was prepared for. Most were prepared for some other
+   Bambu printer, which is fine: slice it again with `--switch-to-p2s` and quote those numbers. The slicing file
+   covers the rest, including a file that is refused as not a complete project.
 
 ## Parts made here
 
@@ -47,7 +48,9 @@ change after a test print is one number. The modeling file has a worked example 
   fits the printer. Two pieces where you meant one usually means something floats a hair above what it should touch,
   and no picture will show you that.
 - A picture from four sides, looked at by you: `uv run python -m bambu_prints.render_preview <file> <picture>`.
-- A quick slice for print time and filament, from the slicing file. It also proves the part can be sliced at all.
+- A quick slice for print time and filament, with the color the part will have:
+  `uv run python -m bambu_prints.job_file parts --part <file> '#FF6A13'`. It also proves the part can be sliced at
+  all.
 - Where parts meet, check the real numbers against each other: the opening against what goes through it, the peg
   against its hole.
 

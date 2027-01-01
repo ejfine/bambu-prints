@@ -106,7 +106,7 @@ design lives there from then on, because that folder survives a rebuild of this 
 - `models`: the part files, with anything downloaded kept unchanged in `models/downloaded` beside a note of the page
   it came from and its license
 - `pictures`: every picture shown to the user
-- `print`: the current file for each print job, exactly one per job
+- `print`: the current file for each print job, exactly one per job, with the pictures of its plate beside it
 - `old`: anything replaced, moved here instead of left beside the current file, so the user can never open a stale
   copy by mistake
 
@@ -131,7 +131,7 @@ user is not a developer.
 
 - Building and changing parts, checking them and drawing them:
   `.claude/skills/design-to-print/references/modeling.md`.
-- Print time, filament, plate layouts and the files that go to Bambu Studio:
+- Print time, filament, plate layouts and the files that go to Bambu Studio: `bambu_prints.job_file`, described in
   `.claude/skills/design-to-print/references/slicing.md`.
 - Finding designs other people have made: web search, then `bambu_prints.makerworld` for pictures and details,
   described in the Ideas file.

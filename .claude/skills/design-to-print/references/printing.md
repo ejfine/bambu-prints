@@ -11,8 +11,8 @@ Look up the time where the printer is and compare it with the latest start time 
 can no longer start today, say so and say when it can start tomorrow. If things ran late, rework the order instead
 of squeezing a job in.
 
-Make sure the design's `print` folder holds exactly one file for this job, the current one, and that anything
-older has moved to `old`.
+Make sure the design's `print` folder holds exactly one file for this job, the current one, with the pictures of its
+plate beside it, and that anything older has moved to `old`.
 
 ## 2. Open and slice
 
@@ -45,9 +45,11 @@ Your own slice of the same file is the reference. From their screenshot, check:
 They print only when this matches, or when you understand the difference and it does not matter. The mismatches
 that have happened, and what fixes each:
 
-- **Hours longer, with hundreds of filament changes, on a job planned *By object*.** The setting did not arrive
-  with the file. In the process settings, open the **Others** tab, set **Print sequence** to **By object** and
-  untick **Enable** under **Prime tower**. Slice again.
+- **Hours longer, with hundreds of filament changes, on a job planned *By object*.** Bambu Studio is printing it
+  layer by layer. A job file written by `bambu_prints.job_file` should no longer cause this, because it lists the
+  setting in the form that Bambu Studio keeps. A file written with the slicer's own command loses the setting on the
+  way, and the setting can also have been changed after the file was opened. In the process settings, open the
+  **Others** tab, set **Print sequence** to **By object** and untick **Enable** under **Prime tower**. Slice again.
 - **The opposite: a job planned *By layer* shows *By object*.** The last job's setting was left behind, and the
   head could hit a tall part. Same place: **Print sequence** back to **By layer**, and **Prime tower** enabled if
   the job has more than one color. Slice again.
@@ -60,8 +62,8 @@ Bambu Studio drops a setting it does not recognize as changed without showing an
 gets this comparison and none is trusted unseen.
 
 On a *By object* job, Bambu Studio may show a notice suggesting **Auto Arrange**. The file is already arranged with
-the room the print head needs and in the planned order, so they leave it alone. If they did click it, ask for a
-screenshot and check the layout and order again before printing.
+the room the print head needs and in the order the slicer chose, so they leave it alone. If they did click it, ask
+for a screenshot and check the layout and order again before printing.
 
 ## 4. Start it
 

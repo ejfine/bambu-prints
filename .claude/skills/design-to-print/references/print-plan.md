@@ -13,10 +13,17 @@ wasted.
 
 ## Compare plans by slicing them
 
-Do not choose a layout by reasoning alone. Lay out each candidate, slice it as the slicing file describes, and
-compare the print time, the filament including waste, and the number of filament changes. One measurement shows how
-far apart two plans can be: two small parts in two different colors on one plate took about 5 hours and over 100 g
-printed layer by layer, and 53 minutes and 22 g printed one after the other.
+Do not choose a layout by reasoning alone. Run each candidate through the tool from the slicing file, once as it is
+and once with `--by-object`:
+
+```bash
+uv run python -m bambu_prints.job_file parts --part <first file> '#FF6A13' --part <second file> '#0A2989'
+uv run python -m bambu_prints.job_file parts --part <first file> '#FF6A13' --part <second file> '#0A2989' --by-object
+```
+
+Compare `minutes`, `grams`, `waste_grams` and `filament_changes`, added up over all plates of a candidate. One
+measurement shows how far apart two plans can be: two small parts in two different colors on one plate took about 5
+hours and over 100 g printed layer by layer, and 53 minutes and 22 g printed one after the other.
 
 The choices that make the difference:
 
@@ -31,9 +38,10 @@ the plate one layer at a time, and *By object* finishes one part before starting
   of on every layer, which is where the hours and the wasted filament come from.
 - *By object* has a price. The print head needs room, so the slicer keeps about 7 cm free around each part and
   fewer fit on a plate. Tall parts are restricted, because the head or its rail can hit a part that is already
-  finished; the P2S preset allows 32.5 mm under the rail and 141.5 mm under the lid. The slicer checks all of this
-  and reports a conflict, so let its result decide and never assume a layout is safe.
-- *By object* cannot use a prime tower, so turn the tower off for such a job.
+  finished; the P2S preset allows 32.5 mm under the rail and 141.5 mm under the lid. A very wide part may have no
+  room at all: a 20 cm square was refused even alone on the plate. The slicer checks all of this and the tool stops
+  with what is wrong, so let its result decide and never assume a layout is safe.
+- *By object* cannot use a prime tower, so `--by-object` turns the tower off as well.
 - When a part fails in a *By object* job, the parts before it are already finished. In a *By layer* job everything
   on the plate is lost together.
 - Parts all in one color: *By layer*. It packs tighter, and *By object* gains nothing.
@@ -45,11 +53,14 @@ the plate one layer at a time, and *By object* finishes one part before starting
 thin features instead of across them, and engraved text where it prints cleanly. Add supports only when no
 orientation avoids them, and a brim under small feet that could come loose.
 
-**The order within a *By object* job.** Bambu Studio prints in the order of its object list, so give the list
-order. The printer's camera looks in from the front left corner. Start at the back right and work toward the front
-left, with tall or wide parts at the back right, so finished parts stand behind the one being printed and the user
-can still watch it. The camera is the tie-breaker only: head clearance, strength, sticking to the plate and
-supports come first. When they force a blocked view, tell the user.
+**The order within a *By object* job.** The slicer chooses the order and the places itself, and the order you list
+the parts in changes nothing. In every trial it printed the lowest part first. So look at what it chose and tell the
+user what to expect, starting with which part they will see first. The printer's camera looks in from the front left
+corner. The plate picture is drawn from one corner of the plate, with the camera's corner at its left edge and the
+back right at its right edge. The best view has the early parts toward the right of the picture, so they stand behind
+the one being printed. When an early part stands toward the left instead, tell the user that it will hide some of
+the later ones from the camera. That costs only the view, never the print, so it is no reason to change a plan that
+is good otherwise.
 
 **Test pieces first.** A test piece for a joint is its own short job at the start, because what it shows may
 change the real parts.
@@ -72,7 +83,7 @@ before it starts. A bin that overflows can stop a long job.
 
 ## Present the plan
 
-Show a short table in everyday words, with the slicer's plate picture for each job:
+Show a short table in everyday words, with the slicer's plate picture for each job, which `--write` saves:
 
 | Job | What is on it | Colors | Takes | Start | Done |
 |---|---|---|---|---|---|
@@ -85,5 +96,5 @@ Say what they will need to do between jobs, and ask whether the plan works for t
 ## Done when
 
 They agree to the plan. Then record each job as the main file describes, with its parts, colors, expected time,
-grams, filament changes and print order, write each job's file into the design's `print` folder as the slicing file
-describes, and move on to printing.
+grams, filament changes and print order, make sure each job's file is in the design's `print` folder as the slicing
+file describes, and move on to printing.
