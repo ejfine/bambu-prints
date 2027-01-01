@@ -31,14 +31,15 @@ THICKNESS = 4.0
 CORNER_RADIUS = 5.0
 TOP_EDGE_RADIUS = 1.0
 NAME = "ROBIN"
-LETTER_HEIGHT = 12.0
+LETTER_HEIGHT = 12.0  # of a capital letter
 ENGRAVING_DEPTH = 0.8
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 plate = Box(LENGTH, WIDTH, THICKNESS)
 plate = fillet(plate.edges().filter_by(Axis.Z), CORNER_RADIUS)
 plate = fillet(plate.edges().group_by(Axis.Z)[-1], TOP_EDGE_RADIUS)
-text = Text(NAME, LETTER_HEIGHT, font_path=FONT_PATH, font_style=FontStyle.BOLD)
+capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FontStyle.BOLD).bounding_box().size.Y
+text = Text(NAME, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FontStyle.BOLD)
 assert str(text.font_path) == FONT_PATH, f"font not found, got {text.font_path}"
 tag = plate - extrude(Plane.XY.offset(THICKNESS / 2) * text, -ENGRAVING_DEPTH)
 
@@ -53,8 +54,12 @@ Run it with `uv run python <the script>`. What the example is there to show:
 
 - **Every size has a name at the top.** A change after a test print is then one number, and the user's own
   measurements have an obvious place to go.
-- **The font is given as a file and checked.** When a font is not found, build123d quietly uses a thin
-  single-stroke one, and engraved letters come out as hairlines. The assert turns that into an error.
+- **The letters are as tall as the number says.** `Text` takes the size of the font, and a capital letter is only
+  part of that, about 0.73 of it in this font: asking for 5 would give letters 3.65 mm tall. So the script measures
+  a capital at size 1 and divides by it.
+- **The font is given as a file and checked.** When the file is not found, build123d quietly uses another installed
+  font, and the letters come out in a style and width nobody chose. The assert turns that into an error. It does
+  not catch a character that the font lacks, which becomes a box, so look for those in the picture.
 - **The file is written by `Mesher`.** build123d's plain STL export has produced triangles with no area, which made
   a sound part look broken to every later check.
 - **Edges are rounded as part of the shape**, not left for later.
@@ -73,7 +78,7 @@ from build123d import FontStyle, Text, extrude
 
 # Sizes in millimeters.
 WORD = "ROBIN"
-LETTER_HEIGHT = 5.0
+LETTER_HEIGHT = 5.0  # of a capital letter
 ENGRAVING_DEPTH = 0.8
 OVERSHOOT = 1.0  # the cutter sticks out of the face by this much, so the cut never ends exactly on the surface
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -82,7 +87,8 @@ source_path, target_path = Path(sys.argv[1]), Path(sys.argv[2])
 mesh = trimesh.load(source_path, force="mesh")
 assert mesh.is_watertight, "repair the mesh first: a cut needs a closed solid"
 
-text = Text(WORD, LETTER_HEIGHT, font_path=FONT_PATH, font_style=FontStyle.BOLD)
+capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FontStyle.BOLD).bounding_box().size.Y
+text = Text(WORD, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FontStyle.BOLD)
 assert str(text.font_path) == FONT_PATH, f"font not found, got {text.font_path}"
 vertices, triangles = extrude(text, ENGRAVING_DEPTH + OVERSHOOT).tessellate(0.01)
 cutter = trimesh.Trimesh(vertices=[tuple(vertex) for vertex in vertices], faces=triangles)
