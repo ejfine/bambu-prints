@@ -531,3 +531,15 @@ class TestWhenTextEngraved(RunsEngrave):
         gaps = [one.min_gap(other, LETTER_HEIGHT_WHEN_NONE_GIVEN) for one, other in itertools.pairwise(letters)]
 
         assert gaps == [pytest.approx(SMALLEST_GAP_BETWEEN_LETTERS, abs=0.01)]
+
+    def test_Given_part_a_hair_below_the_plate__Then_its_underside_engraved_all_the_same(self):
+        half_the_height_of_the_box = 5
+        a_hair = 0.001  # millimeters, as rounded numbers in a project put it there
+        placement = [1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 128, half_the_height_of_the_box - a_hair]
+        write_painted_box_project_placed(placement, path=self.project_path)
+
+        self._engrave("H", project_path=self.project_path, side="bottom")
+
+        assert sizes_of(self._material_removed_from(self.project_path)) == pytest.approx(
+            (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        )

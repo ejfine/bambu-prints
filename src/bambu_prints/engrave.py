@@ -155,6 +155,88 @@ class _FontLacksLettersError(SystemExit):
         )
 
 
+class _NoProjectFileError(SystemExit):
+    def __init__(self, project_path: Path) -> None:
+        super().__init__(f"There is no file at {project_path}.")
+
+
+class _NotACompleteProjectError(SystemExit):
+    def __init__(self, project_path: Path, *, reason: str) -> None:
+        super().__init__(
+            f"{project_path} is not a complete Bambu Studio project: {reason}. Open it in Bambu Studio, save it with "
+            "File, Save Project As, and engrave the saved copy."
+        )
+
+
+class _AlreadySlicedError(SystemExit):
+    def __init__(self, project_path: Path) -> None:
+        super().__init__(
+            f"{project_path} is already sliced, and the printer would be sent its old G-code, without the text. "
+            "Engrave the project it was sliced from."
+        )
+
+
+class _ProjectWouldBeReplacedError(SystemExit):
+    def __init__(self, engraved_path: Path) -> None:
+        super().__init__(
+            f"{engraved_path} is the project itself, which is never changed. Give the new file another name."
+        )
+
+
+class _PartNotNamedError(SystemExit):
+    def __init__(self, names: list[str]) -> None:
+        super().__init__(f"The project holds several parts. Name one of them with --part: {', '.join(names)}")
+
+
+class _NoSuchPartError(SystemExit):
+    def __init__(self, name: str, *, names: list[str]) -> None:
+        super().__init__(f"The project has no part called {name}. Its parts are: {', '.join(names)}")
+
+
+class _SeveralPartsOfOneNameError(SystemExit):
+    def __init__(self, name: str, *, count: int) -> None:
+        super().__init__(
+            f"{count} parts are called {name}, which does not say which one is meant. Give each a name of its own in "
+            "Bambu Studio, and save the project."
+        )
+
+
+class _PlacedMoreThanOnceError(SystemExit):
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name} is on the plate more than once, as copies of one object, and the text would go into all of them. "
+            "Make the one to engrave an object of its own in Bambu Studio, and save the project."
+        )
+
+
+class _UndersideNotPrintedError(SystemExit):
+    def __init__(self, name: str, *, below_the_plate: float) -> None:
+        super().__init__(
+            f"{name} starts {below_the_plate:.1f} mm below the plate, so its underside is not printed. Put it on the "
+            "plate in Bambu Studio and save the project, or engrave the top."
+        )
+
+
+class _NothingPrintableError(SystemExit):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name} holds nothing that is printed, so there is nothing to engrave.")
+
+
+class _NoSuchPieceError(SystemExit):
+    def __init__(self, name: str, *, piece_number: int, pieces: int) -> None:
+        super().__init__(
+            f"{name} has no piece {piece_number}. Its pieces are numbered from 1 to {pieces}, the largest first."
+        )
+
+
+class _TextBesidePieceError(SystemExit):
+    def __init__(self, piece_number: int) -> None:
+        super().__init__(
+            f"The text lies beside piece {piece_number}, which its place is measured from. Move it, or name the piece "
+            "it is meant for with --piece."
+        )
+
+
 def _together(words: list[_Word]) -> manifold3d.CrossSection:
     return manifold3d.CrossSection.batch_boolean(
         [letter for word in words for letter in word.letters], manifold3d.OpType.Add
@@ -320,6 +402,11 @@ def _unused_number(project: zipfile.ZipFile) -> int:
     return highest + 1
 
 
+def _object_in(build: str, *, number: str) -> str:
+    start = build.index(f'<object id="{number}"')
+    return build[start : build.index("</object>", start)]
+
+
 def _next_ids(described: str) -> tuple[str, str]:
     # The attributes that give ids to the next component of an object and to its mesh. Bambu Studio counts an object's
     # components on in the first eight digits of their ids, and gives each mesh the digits of its component. The rest
@@ -361,8 +448,7 @@ def _add_negative_part(
         number = _unused_number(project)
         build = project.read(model_as_printed.BAMBU_STUDIO_BUILD).decode()
         the_object = f'<object id="{object_number}"'
-        start = build.index(the_object)
-        described = build[start : build.index("</object>", start)]
+        described = _object_in(build, number=object_number)
         id_of_component, id_of_mesh = _next_ids(described)
         # A component names the file its mesh is in, unless that is the build file itself, where a mesh has to come
         # before the object that uses it.
@@ -393,17 +479,70 @@ def _add_negative_part(
             engraved.writestr(stored, content)
 
 
+def _check_project(project_path: Path) -> None:
+    try:
+        with zipfile.ZipFile(project_path) as project:
+            files = project.namelist()
+    except FileNotFoundError as error:
+        raise _NoProjectFileError(project_path) from error
+    except zipfile.BadZipFile as error:
+        raise _NotACompleteProjectError(project_path, reason="it is not a 3MF file") from error
+    if model_as_printed.BAMBU_STUDIO_FILAMENTS not in files:
+        # Bambu Studio's command line ends on such a file without any message.
+        raise _NotACompleteProjectError(
+            project_path, reason=f"it has no {model_as_printed.BAMBU_STUDIO_FILAMENTS}, which holds the print settings"
+        )
+    for name in files:
+        if name.endswith(".gcode"):
+            raise _AlreadySlicedError(project_path)
+    with zipfile.ZipFile(project_path) as project:
+        build = project.read(model_as_printed.BAMBU_STUDIO_BUILD).decode()
+    for number in re.findall(r'<item [^>]*?objectid="(\d+)"', build):
+        if "<component " not in _object_in(build, number=number):
+            raise _NotACompleteProjectError(
+                project_path, reason="it puts a bare mesh on the plate, which has no list of parts to add the text to"
+            )
+
+
+def _chosen_part(parts: list[model_as_printed.Part], *, name: str | None) -> model_as_printed.Part:
+    names = [part.name for part in parts]
+    candidates = parts
+    if name is not None:
+        candidates = [part for part in parts if part.name == name]
+        if len(candidates) == 0:
+            raise _NoSuchPartError(name, names=names)
+    if len(candidates) > 1:
+        objects = {part.project_object.number for part in candidates if part.project_object is not None}
+        if len(objects) == 1:
+            raise _PlacedMoreThanOnceError(candidates[0].name)
+        if name is None:
+            raise _PartNotNamedError(names)
+        raise _SeveralPartsOfOneNameError(name, count=len(candidates))
+    [part] = candidates
+    return part
+
+
 def _engrave(text: _Text, *, project_path: Path, engraved_path: Path, part_name: str | None, piece_number: int) -> None:
+    _check_project(project_path)
+    if engraved_path.resolve() == project_path.resolve():
+        raise _ProjectWouldBeReplacedError(engraved_path)
     # Drawn first, because reading a detailed toy takes half a minute and a mistake in the text should show before.
     drawn = _draw(text.written, font=text.font, letter_height=text.letter_height)
-    parts = model_as_printed.read_parts(str(project_path))
-    if part_name is not None:
-        parts = [part for part in parts if part.name == part_name]
-    [part] = parts
+    part = _chosen_part(model_as_printed.read_parts(str(project_path)), name=part_name)
     pieces = _numbered_pieces(part)
-    piece = pieces[piece_number - 1]
+    if len(pieces) == 0:
+        raise _NothingPrintableError(part.name)
+    piece_by_number = dict(enumerate(pieces, 1))
+    if piece_number not in piece_by_number:
+        raise _NoSuchPieceError(part.name, piece_number=piece_number, pieces=len(pieces))
+    piece = piece_by_number[piece_number]
     words = _on_the_plate(drawn, text=text, piece=piece)
     surface = _surface(_together(words), piece=piece, side=text.side)
+    if math.isinf(surface):  # which is how high nothing is
+        raise _TextBesidePieceError(piece_number)
+    if text.side == "bottom":
+        if surface < -ROUGHNESS_MM:  # a project's rounded numbers can put a part a hair below the plate
+            raise _UndersideNotPrintedError(part.name, below_the_plate=-surface)
     for word in words:
         _check_word(word, text=text, pieces=pieces, surface=surface)
     cutter = _under(surface, outline=_together(words), side=text.side, start=-REACH_OUT_OF_THE_PART_MM, end=text.depth)

@@ -171,3 +171,20 @@ def write_painted_box_project_with_its_mesh_in_the_build_file(path: Path) -> Non
     files[PLATE_FILE] = ET.tostring(plate)
     del files[MESHES_FILE]
     write_project(files, path=path)
+
+
+def write_painted_box_project_with_a_bare_mesh_on_its_plate(path: Path) -> None:
+    # A 3MF can put a mesh on the plate as it is, without an object that lists it among its parts. Bambu Studio never
+    # writes that, but other programs do.
+    write_painted_box_project_with_its_mesh_in_the_build_file(path)
+    files = files_of(path)
+    plate, settings = xml(files[PLATE_FILE]), xml(files[SETTINGS_FILE])
+    [resources], [item] = plate.iterfind("{*}resources"), plate.iterfind("{*}build/{*}item")
+    mesh, object_that_lists_it = resources
+    resources.remove(object_that_lists_it)
+    item.set("objectid", mesh.attrib["id"])
+    [described] = settings.iterfind("object")
+    described.set("id", mesh.attrib["id"])
+    files[PLATE_FILE] = ET.tostring(plate)
+    files[SETTINGS_FILE] = ET.tostring(settings)
+    write_project(files, path=path)
