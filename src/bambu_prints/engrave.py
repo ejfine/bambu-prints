@@ -34,9 +34,15 @@ from numpy.typing import NDArray
 from bambu_prints import model_as_printed
 
 LETTER_HEIGHT_MM = 6
-DEPTH_MM = 0.8
+DEPTH_WHEN_NONE_GIVEN_MM = 0.8
 # How far the letters stick out of the part, so that no skin as thin as a rounding error is left over them.
 REACH_OUT_OF_THE_PART_MM = 1
+WALL_MM = 0.8  # what has to stay around a letter, two lines of the printer's 0.4 mm nozzle
+FLOOR_MM = 0.4  # what has to stay under a letter, two print layers
+ROUGHNESS_MM = 0.1  # how uneven a surface may be, half a print layer; what is this close under it is not looked at
+SOLID_ENOUGH = 0.99  # the share of a letter that has to be on one piece
+DEEP_ENOUGH = 0.85  # the share of a letter's depth that has to be left where the surface is uneven
+SCRATCH = 0.01  # the share of a letter that it may take out of other pieces, which nobody would see
 
 LINES_PER_CURVE = 8  # in a letter 6 mm high, these stay within about a hundredth of a millimeter of a round curve
 
@@ -71,22 +77,61 @@ class _Text(NamedTuple):
     font: TTFont
     side: str  # of the part, "top" or "bottom"
     place: Point  # of its middle, measured from the middle of the piece as the reader sees it
+    depth: float  # in millimeters
     angle: float  # by which it is turned to the left, in degrees as the reader sees it
 
 
-def _letters(text: str, *, font: TTFont) -> manifold3d.CrossSection:
+class _Fit(NamedTuple):
+    piece: int  # the number of the piece that holds most of the letter
+    solid: float  # the share of the letter, with the walls and the floor it needs, that this piece fills
+    cut: float  # what the letter takes out of this piece, as a share of its area times its depth
+    cut_from_others: dict[int, float]  # the same for every other piece, by its number
+
+
+class _LetterNotOnOnePieceError(SystemExit):
+    def __init__(self, character: str, *, words: str, share: float) -> None:
+        super().__init__(
+            f"The letter {character} in {words} is not on solid material of one piece: {share:.0%} of it is, "
+            f"with the {WALL_MM} mm that have to stay around it and the {FLOOR_MM} mm under it. Move the text or make it "
+            "smaller."
+        )
+
+
+class _LetterCutsAnotherPieceError(SystemExit):
+    def __init__(self, character: str, *, words: str, piece_number: int) -> None:
+        super().__init__(
+            f"The letter {character} in {words} would also cut into piece {piece_number}, which is too close to the "
+            "surface it goes into. Move the text."
+        )
+
+
+class _LetterTooShallowError(SystemExit):
+    def __init__(self, character: str, *, text: _Text, share: float) -> None:
+        super().__init__(
+            f"The letter {character} in {text.words} would come out too shallow, because the surface under it is "
+            f"uneven: {share:.0%} of the {text.depth:g} mm asked for. Move the text or engrave it deeper."
+        )
+
+
+def _together(outlines: list[manifold3d.CrossSection]) -> manifold3d.CrossSection:
+    return manifold3d.CrossSection.batch_boolean(outlines, manifold3d.OpType.Add)
+
+
+def _letters(words: str, *, font: TTFont) -> list[manifold3d.CrossSection]:
     name_of_letter = font.getBestCmap()
     assert name_of_letter is not None
-    pen = _OutlinePen(font)
+    drawn: list[manifold3d.CrossSection] = []
     start = 0
-    for character in text:
+    for character in words:
         name = name_of_letter[ord(character)]
+        pen = _OutlinePen(font)
         pen.addComponent(name, (1, 0, 0, 1, start, 0))
+        drawn.append(manifold3d.CrossSection.non_zero(pen.contours))
         start += font["hmtx"][name][0]
-    drawn = manifold3d.CrossSection.non_zero(pen.contours)
-    left, bottom, right, top = np.array(drawn.bounds(), dtype=np.float64)
-    in_the_middle = drawn.translate((-(left + right) / 2, -(bottom + top) / 2))
-    return in_the_middle.scale((LETTER_HEIGHT_MM / top, LETTER_HEIGHT_MM / top))
+    left, bottom, right, top = np.array(_together(drawn).bounds(), dtype=np.float64)
+    scale = LETTER_HEIGHT_MM / top
+    to_the_middle = (-(left + right) / 2, -(bottom + top) / 2)
+    return [letter.translate(to_the_middle).scale((scale, scale)) for letter in drawn]
 
 
 def _corners(solid: manifold3d.Manifold) -> NDArray[np.float64]:
@@ -116,16 +161,62 @@ def _between(outline: manifold3d.CrossSection, *, bottom: float, top: float) -> 
     return manifold3d.Manifold.extrude(outline, top - bottom).translate((0, 0, bottom))
 
 
-def _cutter(letters: manifold3d.CrossSection, *, piece: manifold3d.Manifold, side: str) -> manifold3d.Manifold:
+def _on_the_plate(
+    letter: manifold3d.CrossSection, *, text: _Text, piece: manifold3d.Manifold
+) -> manifold3d.CrossSection:
+    seen_by_the_reader = letter.rotate(text.angle).translate(text.place)
+    if text.side == "bottom":
+        seen_by_the_reader = seen_by_the_reader.mirror((1, 0))
+    left, front, _, right, back, _ = _corners(piece)
+    return seen_by_the_reader.translate(((left + right) / 2, (front + back) / 2))
+
+
+def _surface(letters: manifold3d.CrossSection, *, piece: manifold3d.Manifold, side: str) -> float:
     _, _, bottom, _, _, top = _corners(piece)
     if side == "bottom":
-        return _between(letters, bottom=bottom - REACH_OUT_OF_THE_PART_MM, top=bottom + DEPTH_MM)
+        return float(bottom)
     # All letters start from one height, the highest point of the piece under any of them.
     *_, surface = _corners(piece ^ _between(letters, bottom=bottom, top=top))
-    return _between(letters, bottom=surface - DEPTH_MM, top=surface + REACH_OUT_OF_THE_PART_MM)
+    return float(surface)
 
 
-# The next five functions write a part into a project in the form that the desktop program accepts: the mesh as an object
+def _under(
+    surface: float, *, outline: manifold3d.CrossSection, side: str, start: float, end: float
+) -> manifold3d.Manifold:
+    # From so many millimeters under the surface to so many, where less than nothing is outside the part.
+    if side == "bottom":
+        return _between(outline, bottom=surface + start, top=surface + end)
+    return _between(outline, bottom=surface - end, top=surface - start)
+
+
+def _fit(letter: manifold3d.CrossSection, *, text: _Text, pieces: list[manifold3d.Manifold], surface: float) -> _Fit:
+    with_walls = letter.offset(WALL_MM, manifold3d.JoinType.Round)
+    material = _under(surface, outline=with_walls, side=text.side, start=ROUGHNESS_MM, end=text.depth + FLOOR_MM)
+    cutter = _under(surface, outline=letter, side=text.side, start=-REACH_OUT_OF_THE_PART_MM, end=text.depth)
+    solid: dict[int, float] = {}
+    cut: dict[int, float] = {}
+    for number, piece in enumerate(pieces, 1):
+        solid[number] = (piece ^ material).volume() / material.volume()
+        cut[number] = (piece ^ cutter).volume() / (letter.area() * text.depth)
+    own_piece = max(solid, key=lambda number: solid[number])
+    return _Fit(piece=own_piece, solid=solid[own_piece], cut=cut.pop(own_piece), cut_from_others=cut)
+
+
+def _check_letters(
+    letters: list[manifold3d.CrossSection], *, text: _Text, pieces: list[manifold3d.Manifold], surface: float
+) -> None:
+    for character, letter in zip(text.words, letters, strict=True):
+        fit = _fit(letter, text=text, pieces=pieces, surface=surface)
+        if fit.solid < SOLID_ENOUGH:
+            raise _LetterNotOnOnePieceError(character, words=text.words, share=fit.solid)
+        for number, share in fit.cut_from_others.items():
+            if share > SCRATCH:
+                raise _LetterCutsAnotherPieceError(character, words=text.words, piece_number=number)
+        if fit.cut < DEEP_ENOUGH:
+            raise _LetterTooShallowError(character, text=text, share=fit.cut)
+
+
+# The next functions write a part into a project in the form that the desktop program accepts: the mesh as an object
 # of its own in the file that holds the object's first part, a component that puts it into the object, and a part entry
 # in Bambu Studio's settings that says what kind of part it is.
 
@@ -141,28 +232,25 @@ def _unused_number(project: zipfile.ZipFile) -> int:
     return highest + 1
 
 
-def _next_count(described: str) -> str:
-    # Bambu Studio counts an object's components on in the first eight digits of their ids, and gives each mesh the
-    # digits of its component. The rest of an id is the same in every project, for components and for meshes alike.
-    *_, count = re.findall(r'<component [^>]*?p:UUID="([0-9a-f]{8})', described)
-    return f"{int(count, 16) + 1:08x}"
+def _next_ids(described: str) -> tuple[str, str]:
+    # The attributes that give ids to the next component of an object and to its mesh. Bambu Studio counts an object's
+    # components on in the first eight digits of their ids, and gives each mesh the digits of its component. The rest
+    # of an id is the same in every project, for components and for meshes alike. Older projects have no ids.
+    counts = re.findall(r'<component [^>]*?p:UUID="([0-9a-f]{8})', described)
+    if len(counts) == 0:
+        return "", ""
+    count = f"{int(counts[-1], 16) + 1:08x}"
+    return f' p:UUID="{count}-b206-40ff-9872-83e8017abed1"', f' p:UUID="{count}-81cb-4c03-9d28-80fed5dfa1dc"'
 
 
-def _mesh_object(solid: manifold3d.Manifold, *, number: int, count: str) -> str:
+def _mesh_object(solid: manifold3d.Manifold, *, number: int, own_id: str) -> str:
     mesh = solid.to_mesh64()
     vertices = "".join(f'     <vertex x="{x}" y="{y}" z="{z}"/>\n' for x, y, z in mesh.vert_properties)
     triangles = "".join(f'     <triangle v1="{v1}" v2="{v2}" v3="{v3}"/>\n' for v1, v2, v3 in mesh.tri_verts)
     return (
-        f'  <object id="{number}" p:UUID="{count}-81cb-4c03-9d28-80fed5dfa1dc" type="other">\n   <mesh>\n'
+        f'  <object id="{number}"{own_id} type="other">\n   <mesh>\n'
         f"    <vertices>\n{vertices}    </vertices>\n    <triangles>\n{triangles}    </triangles>\n"
         "   </mesh>\n  </object>\n"
-    )
-
-
-def _component(*, number: int, count: str, mesh_file: str) -> str:
-    return (
-        f'    <component p:path="{mesh_file}" objectid="{number}" '
-        f'p:UUID="{count}-b206-40ff-9872-83e8017abed1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
     )
 
 
@@ -187,29 +275,33 @@ def _add_negative_part(
         the_object = f'<object id="{object_number}"'
         start = build.index(the_object)
         described = build[start : build.index("</object>", start)]
-        count = _next_count(described)
-        mesh_file, *_ = re.findall(r'<component [^>]*?p:path="([^"]*)"', described)
-        # What is added to each file, and the tags it goes between. In the object and in the settings it comes last,
+        id_of_component, id_of_mesh = _next_ids(described)
+        # A component names the file its mesh is in, unless that is the build file itself, where a mesh has to come
+        # before the object that uses it.
+        mesh_files = re.findall(r'<component [^>]*?p:path="/([^"]*)"', described)
+        if len(mesh_files) > 0:
+            mesh_file = mesh_files[0]
+            path = f' p:path="/{mesh_file}"'
+            after_the_mesh = "</resources>"
+        else:
+            mesh_file = model_as_printed.BAMBU_STUDIO_BUILD
+            path = ""
+            after_the_mesh = the_object
+        component = f'    <component{path} objectid="{number}"{id_of_component} transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+        # What is added to which file, and the tags it goes between. In the object and in the settings it comes last,
         # because Bambu Studio cuts a negative part out of nothing but the parts listed before it.
-        additions = {
-            model_as_printed.BAMBU_STUDIO_BUILD: (
-                _component(number=number, count=count, mesh_file=mesh_file),
-                the_object,
-                "   </components>\n",
-            ),
-            model_as_printed.BAMBU_STUDIO_SETTINGS: (_part_entry(solid, number=number), the_object, "  </object>\n"),
-            mesh_file.removeprefix("/"): (
-                _mesh_object(solid, number=number, count=count),
-                "<resources>",
-                " </resources>\n",
-            ),
-        }
+        additions = [
+            (model_as_printed.BAMBU_STUDIO_BUILD, component, the_object, "</components>"),
+            (model_as_printed.BAMBU_STUDIO_SETTINGS, _part_entry(solid, number=number), the_object, "</object>"),
+            (mesh_file, _mesh_object(solid, number=number, own_id=id_of_mesh), "<resources>", after_the_mesh),
+        ]
         for stored in project.infolist():
             content = project.read(stored)
-            if stored.filename in additions:
-                added, opening_tag, closing_tag = additions[stored.filename]
-                place = content.index(closing_tag.encode(), content.index(opening_tag.encode()))
-                content = content[:place] + added.encode() + content[place:]
+            for file_name, added, opening_tag, closing_tag in additions:
+                if stored.filename == file_name:
+                    place = content.index(closing_tag.encode(), content.index(opening_tag.encode()))
+                    before = content[:place].rstrip(b" ")
+                    content = before + added.encode() + content[len(before) :]
             engraved.writestr(stored, content)
 
 
@@ -218,16 +310,18 @@ def _engrave(text: _Text, *, project_path: Path, engraved_path: Path, part_name:
     if part_name is not None:
         parts = [part for part in parts if part.name == part_name]
     [part] = parts
-    piece = _numbered_pieces(part)[piece_number - 1]
-    letters = _letters(text.words, font=text.font).rotate(text.angle).translate(text.place)
-    if text.side == "bottom":
-        letters = letters.mirror((1, 0))
-    left, front, _, right, back, _ = _corners(piece)
-    letters = letters.translate(((left + right) / 2, (front + back) / 2))
+    pieces = _numbered_pieces(part)
+    piece = pieces[piece_number - 1]
+    letters = [_on_the_plate(letter, text=text, piece=piece) for letter in _letters(text.words, font=text.font)]
+    surface = _surface(_together(letters), piece=piece, side=text.side)
+    _check_letters(letters, text=text, pieces=pieces, surface=surface)
+    cutter = _under(
+        surface, outline=_together(letters), side=text.side, start=-REACH_OUT_OF_THE_PART_MM, end=text.depth
+    )
     assert part.project_object is not None
     _add_negative_part(
         # The project places the letters along with the object they are in, so they go into it with that undone.
-        _cutter(letters, piece=piece, side=text.side).transform(np.linalg.inv(part.project_object.placement)[:3]),
+        cutter.transform(np.linalg.inv(part.project_object.placement)[:3]),
         object_number=part.project_object.number,
         project_path=project_path,
         engraved_path=engraved_path,
@@ -249,6 +343,7 @@ def _arguments() -> argparse.Namespace:
     _ = parser.add_argument("--piece", type=int, default=1)
     _ = parser.add_argument("--angle", type=float, default=0)
     _ = parser.add_argument("--at", type=_point, default=(0, 0), metavar="X,Y")
+    _ = parser.add_argument("--depth", type=float, default=DEPTH_WHEN_NONE_GIVEN_MM)
     _ = parser.add_argument("--font", type=Path)
     return parser.parse_args()
 
@@ -262,6 +357,7 @@ def main() -> None:
             side=arguments.side,
             place=arguments.at,
             angle=arguments.angle,
+            depth=arguments.depth,
         ),
         project_path=arguments.project_path,
         engraved_path=arguments.engraved_path,

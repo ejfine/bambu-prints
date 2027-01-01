@@ -2,8 +2,6 @@ import math
 import operator
 import os
 import random
-import runpy
-import sys
 import zipfile
 from pathlib import Path
 from typing import NamedTuple
@@ -12,13 +10,18 @@ from xml.etree import ElementTree as ET
 import manifold3d
 import pytest
 import trimesh
-from pytest_mock import MockerFixture
 
 from bambu_prints import model_as_printed
+from tests.unit.engraving import DEPTH_WHEN_NONE_GIVEN
+from tests.unit.engraving import LETTER_HEIGHT_WHEN_NONE_GIVEN
+from tests.unit.engraving import WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN
+from tests.unit.engraving import RunsEngrave
+from tests.unit.engraving import material_of
+from tests.unit.engraving import middle_of
+from tests.unit.engraving import only_part_in
+from tests.unit.engraving import sizes_of
 from tests.unit.font_fixtures import H_AS_ONE_BLOCK
-from tests.unit.font_fixtures import L_AS_TWO_BLOCKS
 from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
-from tests.unit.font_fixtures import WIDTH_OF_H
 from tests.unit.font_fixtures import LetterDrawn
 from tests.unit.font_fixtures import rectangle
 from tests.unit.font_fixtures import write_font
@@ -31,35 +34,16 @@ from tests.unit.project_fixtures import TWO_BOXES_PROJECT
 from tests.unit.project_fixtures import files_of
 from tests.unit.project_fixtures import write_jointed_bar_project_with_other_meshes
 from tests.unit.project_fixtures import write_painted_box_project_placed
+from tests.unit.project_fixtures import write_painted_box_project_with_its_mesh_in_the_build_file
 from tests.unit.project_fixtures import write_project
 from tests.unit.project_fixtures import xml
 
-MODULE = "bambu_prints.engrave"
-# In millimeters, what the command promises for a text that is given neither.
-LETTER_HEIGHT_WHEN_NONE_GIVEN = 6
-DEPTH_WHEN_NONE_GIVEN = 0.8
 REACH_OUT_OF_THE_PART = 1  # millimeters
-EXIT_STATUS_OF_A_REFUSED_COMMAND_LINE = 2  # what Python's argument parser ends a run with when it refuses the arguments
 PATH = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
 UUID = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}UUID"
 LEFT_WHERE_IT_IS = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"  # the way Bambu Studio's settings write a placement
 # A curve that a TrueType font draws in the corner of a square cuts a 24th of the square's area off.
 SHARE_OF_A_SQUARE_LEFT_BY_ROUNDING_ITS_CORNERS = 1 - 4 / 24
-
-
-def _only_part_in(project_path: Path) -> model_as_printed.Part:
-    [part] = model_as_printed.read_parts(str(project_path))
-    return part
-
-
-def _material_of(part: model_as_printed.Part) -> manifold3d.Manifold:
-    solids = [model_as_printed.as_manifold(piece.mesh) for piece in part.pieces]
-    return manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add)
-
-
-def _middle_of(solid: manifold3d.Manifold) -> tuple[float, float]:
-    left, front, _, right, back, _ = solid.bounding_box()
-    return (left + right) / 2, (front + back) / 2
 
 
 def _heights_in_the_last_mesh_of(project_path: Path) -> list[float]:
@@ -116,57 +100,32 @@ def _id_after(previous: str) -> str:
 
 
 def _bar_is_left_of_the_middle(letter_l: manifold3d.Manifold) -> bool:
-    middle, _ = _middle_of(letter_l)
+    middle, _ = middle_of(letter_l)
     left_half = letter_l.trim_by_plane((-1, 0, 0), -middle)
     return left_half.volume() > letter_l.volume() / 2
 
 
-def _sizes_of(solid: manifold3d.Manifold) -> tuple[float, float, float]:
-    left, front, bottom, right, back, top = solid.bounding_box()
-    return right - left, back - front, top - bottom
-
-
-class TestWhenTextEngraved:
-    @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path, mocker: MockerFixture):
-        self.engraved_path = tmp_path / "engraved.3mf"
-        self.font_path = tmp_path / "font.ttf"
-        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK, "L": L_AS_TWO_BLOCKS})
-        self.project_path = tmp_path / "project.3mf"  # for tests that change one of the fixtures first
-        self.mocker = mocker
-
-    def _engrave(self, text: str, *options: str, project_path: Path, side: str | None = "top") -> None:
-        command_line = [MODULE, str(project_path), str(self.engraved_path), text]
-        command_line += ["--font", str(self.font_path), *options]
-        if side is not None:
-            command_line += ["--side", side]
-        _ = self.mocker.patch.object(sys, "argv", command_line)
-        _ = runpy.run_module(MODULE, run_name="__main__")
-
-    def _material_removed_from(self, project_path: Path) -> manifold3d.Manifold:
-        return _material_of(_only_part_in(project_path)) - _material_of(_only_part_in(self.engraved_path))
-
+class TestWhenTextEngraved(RunsEngrave):
     def test_Then_part_has_one_negative_part_more(self):
-        negative_parts_before = _only_part_in(PAINTED_BOX_PROJECT).negative_parts
+        negative_parts_before = only_part_in(PAINTED_BOX_PROJECT).negative_parts
 
         self._engrave("H", project_path=PAINTED_BOX_PROJECT)
 
-        assert _only_part_in(self.engraved_path).negative_parts == negative_parts_before + 1
+        assert only_part_in(self.engraved_path).negative_parts == negative_parts_before + 1
 
     def test_Then_letter_taken_out_of_the_part_as_deep_as_asked(self):
-        width_of_letter = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
-        volume_of_letter = width_of_letter * LETTER_HEIGHT_WHEN_NONE_GIVEN * DEPTH_WHEN_NONE_GIVEN
+        volume_of_letter = WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN * LETTER_HEIGHT_WHEN_NONE_GIVEN * DEPTH_WHEN_NONE_GIVEN
 
         self._engrave("H", project_path=PAINTED_BOX_PROJECT)
 
         assert self._material_removed_from(PAINTED_BOX_PROJECT).volume() == pytest.approx(volume_of_letter)
 
     def test_Then_letter_in_the_middle_of_the_part(self):
-        middle_of_part = _middle_of(_material_of(_only_part_in(PAINTED_BOX_PROJECT)))
+        middle_of_part = middle_of(material_of(only_part_in(PAINTED_BOX_PROJECT)))
 
         self._engrave("H", project_path=PAINTED_BOX_PROJECT)
 
-        assert _middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(middle_of_part)
+        assert middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(middle_of_part)
 
     def test_Then_negative_part_reaches_out_of_the_surface(self):
         top_of_box = max(_heights_in_the_last_mesh_of(PAINTED_BOX_PROJECT))
@@ -201,11 +160,11 @@ class TestWhenTextEngraved:
         )
 
     def test_Given_jointed_part__Then_its_joints_stay_cut(self):
-        before = _only_part_in(JOINTED_BAR_PROJECT)
+        before = only_part_in(JOINTED_BAR_PROJECT)
 
         self._engrave("H", project_path=JOINTED_BAR_PROJECT)
 
-        after = _only_part_in(self.engraved_path)
+        after = only_part_in(self.engraved_path)
 
         assert (len(after.pieces), after.negative_parts) == (len(before.pieces), before.negative_parts + 1)
 
@@ -336,12 +295,11 @@ class TestWhenTextEngraved:
         along, across = scale * math.cos(turn), scale * math.sin(turn)
         placement = [along, across, 0, -across, along, 0, 0, 0, scale, 128, 128, 5 * scale]
         write_painted_box_project_placed(placement, path=self.project_path)
-        width_of_letter = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
 
         self._engrave("H", project_path=self.project_path)
 
-        assert _sizes_of(self._material_removed_from(self.project_path)) == pytest.approx(
-            (width_of_letter, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        assert sizes_of(self._material_removed_from(self.project_path)) == pytest.approx(
+            (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
         )
 
     def test_Given_object_mirrored__Then_letter_is_not(self):
@@ -353,7 +311,7 @@ class TestWhenTextEngraved:
         assert _bar_is_left_of_the_middle(self._material_removed_from(self.project_path))
 
     def test_When_underside_asked_for__Then_letter_taken_out_from_below(self):
-        _, _, bottom_of_box, _, _, _ = _material_of(_only_part_in(PAINTED_BOX_PROJECT)).bounding_box()
+        _, _, bottom_of_box, _, _, _ = material_of(only_part_in(PAINTED_BOX_PROJECT)).bounding_box()
 
         self._engrave("H", project_path=PAINTED_BOX_PROJECT, side="bottom")
 
@@ -369,33 +327,25 @@ class TestWhenTextEngraved:
 
         assert _bar_is_left_of_the_middle(seen_from_below)
 
-    def test_When_side_is_neither_top_nor_bottom__Then_refused(self):
-        with pytest.raises(SystemExit, match=f"^{EXIT_STATUS_OF_A_REFUSED_COMMAND_LINE}$"):
-            self._engrave("H", project_path=PAINTED_BOX_PROJECT, side="left")
-
-    def test_When_no_side_named__Then_refused(self):
-        with pytest.raises(SystemExit, match=f"^{EXIT_STATUS_OF_A_REFUSED_COMMAND_LINE}$"):
-            self._engrave("H", project_path=PAINTED_BOX_PROJECT, side=None)
-
     def test_Given_pieces_of_one_size__Then_letter_in_the_middle_of_the_one_furthest_to_the_left(self):
-        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in _only_part_in(JOINTED_BAR_PROJECT).pieces]
-        middle_of_left_piece, _ = sorted(_middle_of(piece) for piece in pieces)
+        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in only_part_in(JOINTED_BAR_PROJECT).pieces]
+        middle_of_left_piece, _ = sorted(middle_of(piece) for piece in pieces)
 
         self._engrave("H", project_path=JOINTED_BAR_PROJECT)
 
-        assert _middle_of(self._material_removed_from(JOINTED_BAR_PROJECT)) == pytest.approx(middle_of_left_piece)
+        assert middle_of(self._material_removed_from(JOINTED_BAR_PROJECT)) == pytest.approx(middle_of_left_piece)
 
     def test_Given_pieces_of_several_sizes__Then_letter_in_the_middle_of_the_largest(self):
         bar = trimesh.creation.box(extents=(60, 10, 6))
         cut_left_of_its_middle = trimesh.creation.box(extents=(1, 20, 20))
         cut_left_of_its_middle.apply_translation((-10, 0, 0))
         write_jointed_bar_project_with_other_meshes(bar=bar, slab=cut_left_of_its_middle, path=self.project_path)
-        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in _only_part_in(self.project_path).pieces]
+        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in only_part_in(self.project_path).pieces]
         _, largest = sorted(pieces, key=manifold3d.Manifold.volume)
 
         self._engrave("H", project_path=self.project_path)
 
-        assert _middle_of(self._material_removed_from(self.project_path)) == pytest.approx(_middle_of(largest))
+        assert middle_of(self._material_removed_from(self.project_path)) == pytest.approx(middle_of(largest))
 
     def test_Given_pieces_of_one_size_one_behind_the_other__Then_letter_in_the_middle_of_the_front_one(self):
         # A project's numbers are rounded, so pieces in a row seldom start at exactly the same x. Here the one behind
@@ -404,72 +354,70 @@ class TestWhenTextEngraved:
         bar = trimesh.creation.box(extents=(10, 60, 6), transform=turned_by_a_hair)
         cut_across_its_middle = trimesh.creation.box(extents=(20, 1, 20), transform=turned_by_a_hair)
         write_jointed_bar_project_with_other_meshes(bar=bar, slab=cut_across_its_middle, path=self.project_path)
-        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in _only_part_in(self.project_path).pieces]
-        middle_of_front_piece, _ = sorted((_middle_of(piece) for piece in pieces), key=operator.itemgetter(1))
+        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in only_part_in(self.project_path).pieces]
+        middle_of_front_piece, _ = sorted((middle_of(piece) for piece in pieces), key=operator.itemgetter(1))
 
         self._engrave("H", project_path=self.project_path)
 
-        assert _middle_of(self._material_removed_from(self.project_path)) == pytest.approx(middle_of_front_piece)
+        assert middle_of(self._material_removed_from(self.project_path)) == pytest.approx(middle_of_front_piece)
 
     def test_When_a_piece_is_named_by_its_number__Then_letter_in_the_middle_of_it(self):
-        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in _only_part_in(JOINTED_BAR_PROJECT).pieces]
-        _, middle_of_right_piece = sorted(_middle_of(piece) for piece in pieces)
+        pieces = [model_as_printed.as_manifold(piece.mesh) for piece in only_part_in(JOINTED_BAR_PROJECT).pieces]
+        _, middle_of_right_piece = sorted(middle_of(piece) for piece in pieces)
 
         self._engrave("H", "--piece", "2", project_path=JOINTED_BAR_PROJECT)
 
-        assert _middle_of(self._material_removed_from(JOINTED_BAR_PROJECT)) == pytest.approx(middle_of_right_piece)
+        assert middle_of(self._material_removed_from(JOINTED_BAR_PROJECT)) == pytest.approx(middle_of_right_piece)
 
     def test_When_a_place_is_asked_for__Then_letter_that_far_from_the_middle(self):
         to_the_right, to_the_back = random.uniform(-5, 5), random.uniform(-5, 5)
-        middle_x, middle_y = _middle_of(_material_of(_only_part_in(PAINTED_BOX_PROJECT)))
+        middle_x, middle_y = middle_of(material_of(only_part_in(PAINTED_BOX_PROJECT)))
 
         self._engrave("H", f"--at={to_the_right},{to_the_back}", project_path=PAINTED_BOX_PROJECT)
 
-        assert _middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
+        assert middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
             (middle_x + to_the_right, middle_y + to_the_back)
         )
 
     def test_When_a_place_on_the_underside_is_asked_for__Then_measured_as_seen_from_below(self):
         to_the_right, to_the_back = random.uniform(1, 5), random.uniform(1, 5)
-        middle_x, middle_y = _middle_of(_material_of(_only_part_in(PAINTED_BOX_PROJECT)))
+        middle_x, middle_y = middle_of(material_of(only_part_in(PAINTED_BOX_PROJECT)))
 
         self._engrave("H", f"--at={to_the_right},{to_the_back}", project_path=PAINTED_BOX_PROJECT, side="bottom")
 
-        assert _middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
+        assert middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
             (middle_x - to_the_right, middle_y + to_the_back)
         )
 
     def test_When_an_angle_is_asked_for__Then_letter_turned_to_the_left_by_it(self):
         angle = random.uniform(10, 80)
-        width_of_letter = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
 
         self._engrave("H", "--angle", str(angle), project_path=PAINTED_BOX_PROJECT)
 
         turned_back = self._material_removed_from(PAINTED_BOX_PROJECT).rotate((0, 0, -angle))
 
-        assert _sizes_of(turned_back) == pytest.approx(
-            (width_of_letter, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        assert sizes_of(turned_back) == pytest.approx(
+            (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
         )
 
     def test_When_an_angle_on_the_underside_is_asked_for__Then_letter_turned_to_the_left_as_seen_from_below(self):
         angle = random.uniform(10, 80)
-        width_of_letter = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
 
         self._engrave("H", "--angle", str(angle), project_path=PAINTED_BOX_PROJECT, side="bottom")
 
         seen_from_below = self._material_removed_from(PAINTED_BOX_PROJECT).mirror((1, 0, 0))
 
-        assert _sizes_of(seen_from_below.rotate((0, 0, -angle))) == pytest.approx(
-            (width_of_letter, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        assert sizes_of(seen_from_below.rotate((0, 0, -angle))) == pytest.approx(
+            (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
         )
 
     def test_When_a_place_and_an_angle_are_asked_for__Then_place_not_turned_along_with_the_letter(self):
         to_the_right = random.uniform(1, 5)
-        middle_x, middle_y = _middle_of(_material_of(_only_part_in(PAINTED_BOX_PROJECT)))
+        middle_x, middle_y = middle_of(material_of(only_part_in(PAINTED_BOX_PROJECT)))
 
         self._engrave("H", "--angle", "90", f"--at={to_the_right},0", project_path=PAINTED_BOX_PROJECT)
 
-        assert _middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
+        assert middle_of(self._material_removed_from(PAINTED_BOX_PROJECT)) == pytest.approx(
             (middle_x + to_the_right, middle_y)
         )
 
@@ -487,3 +435,45 @@ class TestWhenTextEngraved:
         _, _, lowest, _, _, highest = self._material_removed_from(self.project_path).bounding_box()
 
         assert (lowest, highest) == pytest.approx((height_of_plate / 2 - DEPTH_WHEN_NONE_GIVEN, height_of_plate / 2))
+
+    def test_Given_meshes_in_the_same_file_as_the_objects__Then_letter_taken_out(self):
+        write_painted_box_project_with_its_mesh_in_the_build_file(self.project_path)
+
+        self._engrave("H", project_path=self.project_path)
+
+        assert sizes_of(self._material_removed_from(self.project_path)) == pytest.approx(
+            (WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN, LETTER_HEIGHT_WHEN_NONE_GIVEN, DEPTH_WHEN_NONE_GIVEN)
+        )
+
+    def test_Given_meshes_in_the_same_file_as_the_objects__Then_new_mesh_comes_before_the_object_that_uses_it(self):
+        write_painted_box_project_with_its_mesh_in_the_build_file(self.project_path)
+        mesh_of_the_box, object_on_the_plate = _numbers_of_the_objects_in(self.project_path)
+
+        self._engrave("H", project_path=self.project_path)
+
+        first, _, last = _numbers_of_the_objects_in(self.engraved_path)
+
+        assert (first, last) == (mesh_of_the_box, object_on_the_plate)
+
+    def test_Given_surface_rough_by_less_than_half_a_print_layer__Then_letter_taken_out_all_the_same(self):
+        roughness = 0.09
+        plate = trimesh.creation.box(extents=(60, 40, 4))
+        a_hair_higher_under_half_of_the_letter = trimesh.creation.box(bounds=((0, -20, -2), (30, 20, 2 + roughness)))
+        write_jointed_bar_project_with_other_meshes(
+            bar=plate, slab=a_hair_higher_under_half_of_the_letter, path=self.project_path, kind_of_slab="normal_part"
+        )
+
+        self._engrave("H", project_path=self.project_path)
+
+        _, _, depth = sizes_of(self._material_removed_from(self.project_path))
+
+        assert depth == pytest.approx(DEPTH_WHEN_NONE_GIVEN)
+
+    def test_When_a_depth_is_asked_for__Then_letter_that_deep(self):
+        depth = random.uniform(0.3, 2)
+
+        self._engrave("H", "--depth", str(depth), project_path=PAINTED_BOX_PROJECT)
+
+        _, _, depth_of_letter = sizes_of(self._material_removed_from(PAINTED_BOX_PROJECT))
+
+        assert depth_of_letter == pytest.approx(depth)

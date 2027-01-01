@@ -156,3 +156,18 @@ def write_painted_box_project_placed(placement: Sequence[float], *, path: Path) 
     item.set("transform", " ".join(str(number) for number in placement))
     files[PLATE_FILE] = ET.tostring(plate)
     write_project(files, path=path)
+
+
+def write_painted_box_project_with_its_mesh_in_the_build_file(path: Path) -> None:
+    # Bambu Studio has also written projects without files for their meshes. The meshes are then in the same file as the
+    # objects that use them, before them, and nothing in it has an id beyond its number.
+    files = files_of(PAINTED_BOX_PROJECT)
+    plate, meshes = xml(files[PLATE_FILE]), xml(files[MESHES_FILE])
+    [resources], [mesh] = plate.iterfind("{*}resources"), meshes.iterfind("{*}resources/{*}object")
+    resources.insert(0, mesh)
+    for element in plate.iter():
+        for addition in [name for name in element.attrib if name.endswith(("}path", "}UUID"))]:
+            del element.attrib[addition]
+    files[PLATE_FILE] = ET.tostring(plate)
+    del files[MESHES_FILE]
+    write_project(files, path=path)

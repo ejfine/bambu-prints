@@ -1,0 +1,61 @@
+import runpy
+import sys
+from pathlib import Path
+
+import manifold3d
+import pytest
+from pytest_mock import MockerFixture
+
+from bambu_prints import model_as_printed
+from tests.unit.font_fixtures import H_AS_ONE_BLOCK
+from tests.unit.font_fixtures import L_AS_TWO_BLOCKS
+from tests.unit.font_fixtures import TOP_OF_A_CAPITAL
+from tests.unit.font_fixtures import WIDTH_OF_H
+from tests.unit.font_fixtures import write_font
+
+MODULE = "bambu_prints.engrave"
+# In millimeters, what the command promises for a text that is given neither.
+LETTER_HEIGHT_WHEN_NONE_GIVEN = 6
+DEPTH_WHEN_NONE_GIVEN = 0.8
+WIDTH_OF_H_WHEN_NO_HEIGHT_GIVEN = LETTER_HEIGHT_WHEN_NONE_GIVEN * WIDTH_OF_H / TOP_OF_A_CAPITAL
+
+
+def only_part_in(project_path: Path) -> model_as_printed.Part:
+    [part] = model_as_printed.read_parts(str(project_path))
+    return part
+
+
+def material_of(part: model_as_printed.Part) -> manifold3d.Manifold:
+    solids = [model_as_printed.as_manifold(piece.mesh) for piece in part.pieces]
+    return manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add)
+
+
+def middle_of(solid: manifold3d.Manifold) -> tuple[float, float]:
+    left, front, _, right, back, _ = solid.bounding_box()
+    return (left + right) / 2, (front + back) / 2
+
+
+def sizes_of(solid: manifold3d.Manifold) -> tuple[float, float, float]:
+    left, front, bottom, right, back, top = solid.bounding_box()
+    return right - left, back - front, top - bottom
+
+
+class RunsEngrave:
+    @pytest.fixture(autouse=True)
+    def _setup(self, tmp_path: Path, mocker: MockerFixture):
+        self.engraved_path = tmp_path / "engraved.3mf"
+        self.font_path = tmp_path / "font.ttf"
+        write_font(self.font_path, letters={"H": H_AS_ONE_BLOCK, "L": L_AS_TWO_BLOCKS})
+        self.project_path = tmp_path / "project.3mf"  # for tests that change one of the fixtures first
+        self.mocker = mocker
+
+    def _engrave(self, text: str, *options: str, project_path: Path, side: str | None = "top") -> None:
+        command_line = [MODULE, str(project_path), str(self.engraved_path), text]
+        command_line += ["--font", str(self.font_path), *options]
+        if side is not None:
+            command_line += ["--side", side]
+        _ = self.mocker.patch.object(sys, "argv", command_line)
+        _ = runpy.run_module(MODULE, run_name="__main__")
+
+    def _material_removed_from(self, project_path: Path) -> manifold3d.Manifold:
+        return material_of(only_part_in(project_path)) - material_of(only_part_in(self.engraved_path))
