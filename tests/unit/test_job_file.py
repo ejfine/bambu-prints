@@ -66,7 +66,8 @@ OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS = {"outputdir", "slice", "export-3mf"}
 #   printer without a process and a file that is not there, each with the exit status of the real one, an error in
 #   result.json, and a line written as output and another as errors.
 # - A 3MF without its settings file ends it without a word.
-# - A printer loaded for a project becomes the project's printer.
+# - A printer loaded for a project becomes the project's printer. With --estimate-mode it refuses one of the name that
+#   the project's printer has already.
 # - A plate of a project can have a print sequence of its own, which goes before the one in the project's settings.
 # - When it slices, it prints a line about an invalid T command although nothing is wrong, and the file it exports
 #   holds, for each plate, a note of whether the plate's parts are printed one after the other and, unless a test
@@ -99,6 +100,7 @@ options = dict(argument[2:].partition("=")[::2] for argument in sys.argv[1:] if 
 given = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
 folder = options.get("outputdir", ".")
 call = {"arguments": sys.argv[1:]}
+sys.stdout.buffer.write(bytes.fromhex(to_report["bytes_written_first"]))
 
 
 def end(exit_status, result):
@@ -139,6 +141,9 @@ if given[0].endswith(".3mf"):
     if SETTINGS not in files:
         end(245, None)
     settings = json.loads(files[SETTINGS])
+    if "estimate-mode" in options and settings["printer_settings_id"] in [machine["name"] for machine in machines]:
+        explanation = "estimate_mode requires a machine switch via --load_settings"
+        refuse(-2, "Invalid parameters to the slicer.", explanation)
 else:
     if machines and not processes:
         refuse(-17, "The selected printer is not compatible with the process preset.", "process not compatible")
@@ -396,12 +401,14 @@ class _WithSlicerStoodIn:
         *plates: SlicerData,
         positions_without_room: Sequence[int] = (),
         draws_pictures: bool = True,
+        bytes_written_first: bytes = b"",
         error: str = ERROR_OF_A_RUN_THAT_WORKED,
     ) -> None:
         to_report = {
             "plates": plates,
             "positions_without_room": positions_without_room,
             "draws_pictures": draws_pictures,
+            "bytes_written_first": bytes_written_first.hex(),
             "error_of_a_run_with_status_0": error,
             "slicing_fails": None,
         }
@@ -423,6 +430,7 @@ class _WithSlicerStoodIn:
             "plates": [],
             "positions_without_room": [],
             "draws_pictures": True,
+            "bytes_written_first": "",
             "error_of_a_run_with_status_0": ERROR_OF_A_RUN_THAT_WORKED,
             "slicing_fails": failure,
         }
@@ -551,6 +559,11 @@ class TestWhenPartsRun(_WithSlicerStoodIn):
 
         assert plates[0]["print_sequence"] == print_sequence
 
+    def test_When_printing_by_object_asked_for__Then_plate_listed_as_printed_by_object(self):
+        plates = self._parts_run(self._stl_part(), options=["--by-object"])
+
+        assert plates[0]["print_sequence"] == "by object"
+
     def test_When_two_parts_given_different_colors__Then_filaments_listed_in_the_order_given_each_with_its_color(self):
         first_color, second_color = _colors_that_differ(2)
         self._slicer_will_report(_plate_sliced(filaments=[_filament_used(1), _filament_used(2)]))
@@ -620,6 +633,13 @@ class TestWhenPartsRun(_WithSlicerStoodIn):
 
         with pytest.raises(SystemExit, match=error):
             _ = self._parts_run(self._stl_part())
+
+    def test_Given_slicer_writes_something_that_is_not_utf_8_on_a_run_that_worked__Then_plate_listed(self):
+        self._slicer_will_report(_plate_sliced(id=1), bytes_written_first=b"\xff")  # a byte that UTF-8 never uses
+
+        plates = self._parts_run(self._stl_part())
+
+        assert [plate["plate"] for plate in plates] == [1]
 
     def test_Then_slicer_asked_to_arrange_the_parts_when_it_lays_them_out_and_not_when_it_slices_them(self):
         _ = self._parts_run(self._stl_part(), self._stl_part())
@@ -1109,6 +1129,26 @@ class TestWhenPartsRunWithJobFileToWrite(_WithSlicerStoodIn):
         assert "move" not in str(exit_info.value.code).lower()
         assert self._slicer_calls() == []
 
+    def test_When_job_file_to_write_is_in_a_folder_that_is_a_file__Then_refused_by_the_name_of_that_file_and_slicer_never_run(
+        self,
+    ):
+        file_in_the_way = self.folder / str(uuid.uuid4())
+        _ = file_in_the_way.write_bytes(uuid.uuid4().bytes)
+        job_path = file_in_the_way / f"{uuid.uuid4()}.3mf"
+
+        with pytest.raises(SystemExit, match=rf"{re.escape(str(file_in_the_way))} is a file"):
+            _ = self._parts_run(self._stl_part(), options=["--write", str(job_path)])
+
+        assert self._slicer_calls() == []
+
+    def test_When_job_file_to_write_is_two_folders_down_from_a_file__Then_refused_by_the_name_of_that_file(self):
+        file_in_the_way = self.folder / str(uuid.uuid4())
+        _ = file_in_the_way.write_bytes(uuid.uuid4().bytes)
+        job_path = file_in_the_way / str(uuid.uuid4()) / f"{uuid.uuid4()}.3mf"
+
+        with pytest.raises(SystemExit, match=rf"{re.escape(str(file_in_the_way))} is a file"):
+            _ = self._parts_run(self._stl_part(), options=["--write", str(job_path)])
+
     def test_When_job_file_to_write_is_named_without_the_ending_of_a_project__Then_refused_by_name_and_slicer_never_run(
         self,
     ):
@@ -1146,6 +1186,13 @@ class TestWhenProjectRun(_WithSlicerStoodIn):
         assert set(slicing.options) == OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS
         assert plates[0]["printer"] == printer
 
+    def test_Given_project_that_prints_by_object__Then_its_plate_listed_as_printed_by_object(self):
+        project_path = self._project_made_for(str(uuid.uuid4()), print_sequence="by object")
+
+        plates = self._project_run(project_path)
+
+        assert plates[0]["print_sequence"] == "by object"
+
     def test_Given_project_that_prints_by_layer_with_a_second_plate_that_prints_by_object__Then_each_plate_listed_with_its_own_sequence(
         self,
     ):
@@ -1166,15 +1213,27 @@ class TestWhenProjectRun(_WithSlicerStoodIn):
 
         assert sequences_by_plate == {1: "by layer", 2: "by object"}
 
-    def test_Given_file_without_its_project_settings__Then_refused_by_name_and_the_slicer_never_run(self):
+    def test_Given_file_without_its_project_settings__Then_refused_by_name_with_advice_to_save_it_again_and_the_slicer_never_run(
+        self,
+    ):
         # what files written by other tools hold: a model and what Bambu Studio shows of it, here both left empty
         project_path = self.folder / f"{uuid.uuid4()}.3mf"
         write_project({PLATE_FILE: b"", SETTINGS_FILE: b""}, path=project_path)
 
-        with pytest.raises(SystemExit, match=re.escape(str(project_path))):
+        with pytest.raises(SystemExit, match=re.escape(str(project_path))) as exit_info:
             _ = self._project_run(project_path)
 
         assert self._slicer_calls() == []
+        assert "save it again" in str(exit_info.value.code)
+
+    def test_Given_3mf_file_that_holds_a_model_and_nothing_of_Bambu_Studio__Then_refused_by_name_with_advice_to_give_it_as_a_part(
+        self,
+    ):
+        model_path = self.folder / f"{uuid.uuid4()}.3mf"
+        _write_3mf_of_a_box(random.sample(range(1, 100), k=3), path=model_path)
+
+        with pytest.raises(SystemExit, match=rf"{re.escape(str(model_path))}.*\bparts --part\b"):
+            _ = self._project_run(model_path)
 
     def test_Given_file_that_is_not_a_zip_archive__Then_refused_by_name_and_the_slicer_never_run(self):
         project_path = self.folder / f"{uuid.uuid4()}.3mf"
@@ -1236,7 +1295,20 @@ class TestWhenProjectRun(_WithSlicerStoodIn):
 
         assert slicing.options["curr-bed-type"] == plate
 
-    # the stand-in takes none of these options into account, so what it was asked is all that can be seen here
+    def test_Given_project_made_for_the_P2S__When_switch_to_the_P2S_asked_for__Then_sliced_with_nothing_about_it_changed(
+        self,
+    ):
+        name_of_p2s = Path(P2S_MACHINE_PRESET).stem  # a project names its printer as Bambu Studio names the preset
+        self._install_preset(P2S_MACHINE_PRESET, type="machine", name=name_of_p2s)
+        project_path = self._project_made_for(name_of_p2s)
+
+        _ = self._project_run(project_path, "--switch-to-p2s")
+
+        [slicing] = self._slicer_calls()
+
+        assert set(slicing.options) == OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS
+
+    # the stand-in does nothing about these options, so what it was asked is all that can be seen here
     @pytest.mark.parametrize(
         "option",
         [

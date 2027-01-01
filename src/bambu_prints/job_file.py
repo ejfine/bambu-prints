@@ -23,8 +23,9 @@ among those given and its file.
 `uv run python -m bambu_prints.job_file project PROJECT.3mf` slices a project as it is, such as a download or one saved
 from Bambu Studio, for the printer it was made for. `--switch-to-p2s` slices it for the P2S instead, with the P2S's
 own process and filaments, keeping the settings that the project lists as changed. Only then can `--plate NAME` name
-the build plate, which is the Textured PEI Plate otherwise. A file that is not a complete project is refused, with what
-to do about it.
+the build plate, which is the Textured PEI Plate otherwise. A project that is for the P2S already is not switched: it is
+sliced as it is, on its own plate, even when `--plate` names another. A file that is not a complete project is refused,
+with what to do about it, and so is a model without a project around it, which belongs to `parts`.
 
 Each prints a JSON list with one entry for every plate, and every plate is a print job of its own. An entry holds:
 
@@ -138,6 +139,13 @@ class _JobFileNameError(SystemExit):
         super().__init__(f"{kept_path} does not end in .3mf, which a project for Bambu Studio has to.")
 
 
+class _FileInTheWayError(SystemExit):
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"{path} is a file, so the job file cannot go into a folder of that name. Name another folder."
+        )
+
+
 class _EarlierJobError(SystemExit):
     def __init__(self, earlier_paths: list[Path]) -> None:
         names = "\n".join(str(path) for path in earlier_paths)
@@ -193,6 +201,14 @@ class _NoRoomError(SystemExit):
         super().__init__(f"{explanation} No room for:\n{names}")
 
 
+class _PlainModelError(SystemExit):
+    def __init__(self, model_path: Path) -> None:
+        super().__init__(
+            f"{model_path} is not a project: it holds no settings of Bambu Studio, only a model. Give it as a part, with "
+            "a color for it: job_file parts --part MODEL '#RRGGBB'"
+        )
+
+
 class _IncompleteProjectError(SystemExit):
     def __init__(self, project_path: Path) -> None:
         super().__init__(
@@ -229,6 +245,7 @@ def _run_slicer(*arguments: str | Path, folder: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        errors="replace",  # what it writes is only ever shown, and a good run must not fail on a character in it
     )
     error = "it left no result to say why"
     if result_path.exists():
@@ -379,6 +396,9 @@ def _check_job_can_be_written(kept_path: Path, *, parts: list[list[str]]) -> Non
         raise _JobFileIsFolderError(kept_path)
     if kept_path.suffix != ".3mf":
         raise _JobFileNameError(kept_path)
+    for folder in kept_path.parents:
+        if folder.is_file():
+            raise _FileInTheWayError(folder)
     for model, _ in parts:
         if kept_path.resolve() == Path(model).resolve():
             raise _JobFileIsPartError(kept_path)
@@ -463,21 +483,26 @@ def _slice_project(
     except zipfile.BadZipFile as error:
         raise _NotAn3mfError(project_path) from error
     if PROJECT_SETTINGS not in files_in_project:
+        if model_as_printed.BAMBU_STUDIO_SETTINGS not in files_in_project:
+            raise _PlainModelError(project_path)
         raise _IncompleteProjectError(project_path)
     options: list[str] = []
     if switch_to_p2s:
         if plate is None:
             plate = PLATE_WHEN_NONE_GIVEN
-        # The printer alone would leave the project with the process and the filaments of the printer it was made
-        # for. Brought up to date, the project gets the P2S's own process of the same layer height, which keeps the
-        # settings the project lists as changed, and filaments to estimate with.
-        options = [
-            f"--load-settings={_preset('machine', MACHINE)}",
-            "--uptodate",
-            "--switch-process",
-            "--estimate-mode",
-            f"--curr-bed-type={plate}",
-        ]
+        with zipfile.ZipFile(project_path) as project:
+            settings = cast(_ProjectSettings, json.loads(project.read(PROJECT_SETTINGS)))  # as explained in _slice
+        if settings["printer_settings_id"] != MACHINE:  # the slicer refuses to switch to the printer it finds there
+            # The printer alone would leave the project with the process and the filaments of the printer it was made
+            # for. Brought up to date, the project gets the P2S's own process of the same layer height, which keeps
+            # the settings the project lists as changed, and filaments to estimate with.
+            options = [
+                f"--load-settings={_preset('machine', MACHINE)}",
+                "--uptodate",
+                "--switch-process",
+                "--estimate-mode",
+                f"--curr-bed-type={plate}",
+            ]
     elif plate is not None:
         raise _PlateWithoutSwitchError(plate)
     return _slice(project_path, *options, folder=folder)
