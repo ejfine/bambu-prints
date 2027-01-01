@@ -1,7 +1,15 @@
 """Engrave a word into a part of a Bambu Studio project, and keep everything else the project holds.
 
-`uv run python -m bambu_prints.engrave PROJECT.3mf NEW.3mf TEXT --font FILE` writes a copy of the project in which the
-text is cut into the top of its part, in the letters of a font file. The project itself is not changed.
+`uv run python -m bambu_prints.engrave PROJECT.3mf NEW.3mf TEXT --side top --font FILE` writes a copy of the project in
+which the text is cut into the top of its part, in the letters of a font file. The project itself is not changed.
+
+- `--side top` or `--side bottom` has to be given. Text on the underside is mirrored, so that it reads from below.
+- `--part NAME` names the part to engrave, in a project that holds several.
+- `--piece N` names one of its pieces, which are numbered from the largest down. Pieces of one size are numbered from the
+  left, and where they start equally far left, from the front.
+- `--at=X,Y` says how far to the right of the middle of that piece and how far behind it the middle of the text goes, in
+  millimeters, as the reader sees it. The equals sign is needed where X is negative.
+- `--angle A` turns the text to the left by so many degrees, as the reader sees it.
 
 The text is added as one more negative part of the object, which Bambu Studio cuts away when it slices, as it does with
 the joints of a jointed toy. That leaves the joints, painted colors, filaments and settings of the project as they are,
@@ -9,15 +17,19 @@ all of which are lost when a changed mesh is saved as a model of its own.
 """
 
 import argparse
+import functools
+import math
 import re
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 from typing import override
 
 import manifold3d
 import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
+from numpy.typing import NDArray
 
 from bambu_prints import model_as_printed
 
@@ -54,6 +66,14 @@ class _OutlinePen(BasePen):
             self.contours[-1].append((x, y))
 
 
+class _Text(NamedTuple):
+    words: str
+    font: TTFont
+    side: str  # of the part, "top" or "bottom"
+    place: Point  # of its middle, measured from the middle of the piece as the reader sees it
+    angle: float  # by which it is turned to the left, in degrees as the reader sees it
+
+
 def _letters(text: str, *, font: TTFont) -> manifold3d.CrossSection:
     name_of_letter = font.getBestCmap()
     assert name_of_letter is not None
@@ -67,6 +87,42 @@ def _letters(text: str, *, font: TTFont) -> manifold3d.CrossSection:
     left, bottom, right, top = np.array(drawn.bounds(), dtype=np.float64)
     in_the_middle = drawn.translate((-(left + right) / 2, -(bottom + top) / 2))
     return in_the_middle.scale((LETTER_HEIGHT_MM / top, LETTER_HEIGHT_MM / top))
+
+
+def _corners(solid: manifold3d.Manifold) -> NDArray[np.float64]:
+    return np.array(solid.bounding_box(), dtype=np.float64)
+
+
+def _order_of_pieces(one: manifold3d.Manifold, other: manifold3d.Manifold) -> int:
+    # The largest comes first, then the one furthest to the left, then the one furthest to the front. Halves of one body
+    # come out of a cut a hair apart in size, and pieces in a row a hair out of line. Both count as equal.
+    left, front, *_ = _corners(one)
+    left_of_other, front_of_other, *_ = _corners(other)
+    if not math.isclose(one.volume(), other.volume(), rel_tol=0.0001):
+        difference = other.volume() - one.volume()
+    elif not math.isclose(left, left_of_other, abs_tol=0.01):
+        difference = left - left_of_other
+    else:
+        difference = front - front_of_other
+    return int(np.sign(difference))
+
+
+def _numbered_pieces(part: model_as_printed.Part) -> list[manifold3d.Manifold]:
+    pieces = [model_as_printed.as_manifold(piece.mesh) for piece in part.pieces]
+    return sorted(pieces, key=functools.cmp_to_key(_order_of_pieces))
+
+
+def _between(outline: manifold3d.CrossSection, *, bottom: float, top: float) -> manifold3d.Manifold:
+    return manifold3d.Manifold.extrude(outline, top - bottom).translate((0, 0, bottom))
+
+
+def _cutter(letters: manifold3d.CrossSection, *, piece: manifold3d.Manifold, side: str) -> manifold3d.Manifold:
+    _, _, bottom, _, _, top = _corners(piece)
+    if side == "bottom":
+        return _between(letters, bottom=bottom - REACH_OUT_OF_THE_PART_MM, top=bottom + DEPTH_MM)
+    # All letters start from one height, the highest point of the piece under any of them.
+    *_, surface = _corners(piece ^ _between(letters, bottom=bottom, top=top))
+    return _between(letters, bottom=surface - DEPTH_MM, top=surface + REACH_OUT_OF_THE_PART_MM)
 
 
 # The next five functions write a part into a project in the form that the desktop program accepts: the mesh as an object
@@ -157,31 +213,60 @@ def _add_negative_part(
             engraved.writestr(stored, content)
 
 
-def main() -> None:
+def _engrave(text: _Text, *, project_path: Path, engraved_path: Path, part_name: str | None, piece_number: int) -> None:
+    parts = model_as_printed.read_parts(str(project_path))
+    if part_name is not None:
+        parts = [part for part in parts if part.name == part_name]
+    [part] = parts
+    piece = _numbered_pieces(part)[piece_number - 1]
+    letters = _letters(text.words, font=text.font).rotate(text.angle).translate(text.place)
+    if text.side == "bottom":
+        letters = letters.mirror((1, 0))
+    left, front, _, right, back, _ = _corners(piece)
+    letters = letters.translate(((left + right) / 2, (front + back) / 2))
+    assert part.project_object is not None
+    _add_negative_part(
+        # The project places the letters along with the object they are in, so they go into it with that undone.
+        _cutter(letters, piece=piece, side=text.side).transform(np.linalg.inv(part.project_object.placement)[:3]),
+        object_number=part.project_object.number,
+        project_path=project_path,
+        engraved_path=engraved_path,
+    )
+
+
+def _point(written: str) -> Point:
+    x, y = written.split(",")
+    return float(x), float(y)
+
+
+def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     _ = parser.add_argument("project_path", type=Path)
     _ = parser.add_argument("engraved_path", type=Path)
     _ = parser.add_argument("text")
+    _ = parser.add_argument("--side", choices=["top", "bottom"], required=True)
     _ = parser.add_argument("--part")
+    _ = parser.add_argument("--piece", type=int, default=1)
+    _ = parser.add_argument("--angle", type=float, default=0)
+    _ = parser.add_argument("--at", type=_point, default=(0, 0), metavar="X,Y")
     _ = parser.add_argument("--font", type=Path)
-    arguments = parser.parse_args()
-    letters = _letters(arguments.text, font=TTFont(arguments.font))
-    parts = model_as_printed.read_parts(str(arguments.project_path))
-    if arguments.part is not None:
-        parts = [part for part in parts if part.name == arguments.part]
-    [part] = parts
-    surface = max(piece.mesh.vertices[:, 2].max() for piece in part.pieces)
-    assert part.project_object is not None
-    placement = part.project_object.placement
-    on_the_plate = manifold3d.Manifold.extrude(letters, DEPTH_MM + REACH_OUT_OF_THE_PART_MM).translate(
-        (placement[0, 3], placement[1, 3], surface - DEPTH_MM)
-    )
-    _add_negative_part(
-        # The project places the letters along with the object they are in, so they go into it with that undone.
-        on_the_plate.transform(np.linalg.inv(placement)[:3]),
-        object_number=part.project_object.number,
+    return parser.parse_args()
+
+
+def main() -> None:
+    arguments = _arguments()
+    _engrave(
+        _Text(
+            words=arguments.text,
+            font=TTFont(arguments.font),
+            side=arguments.side,
+            place=arguments.at,
+            angle=arguments.angle,
+        ),
         project_path=arguments.project_path,
         engraved_path=arguments.engraved_path,
+        part_name=arguments.part,
+        piece_number=arguments.piece,
     )
 
 
