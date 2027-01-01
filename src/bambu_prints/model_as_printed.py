@@ -87,8 +87,13 @@ class _Solid(NamedTuple):
     filament_inside: int
 
 
+class ProjectObject(NamedTuple):
+    placement: NDArray[np.float64]  # the 4 by 4 matrix that takes a point of the object to its place on the plate
+
+
 class Part(NamedTuple):
     name: str
+    project_object: ProjectObject | None  # what the part is inside a Bambu Studio project, for code that changes one
     plate: int | None  # which plate of a Bambu Studio project it is on, counted from 1
     pieces: list[Piece]
     negative_parts: int
@@ -394,6 +399,7 @@ def _parts_of_bambu_studio_project(project: zipfile.ZipFile, *, scene: trimesh.S
         parts.append(
             Part(
                 name=name,
+                project_object=ProjectObject(placement=_placement(item)),
                 plate=plate,
                 pieces=pieces,
                 negative_parts=len(cutters),
@@ -424,6 +430,7 @@ def read_parts(model_path: str) -> list[Part]:
         parts.append(
             Part(
                 name=mesh.metadata["name"],
+                project_object=None,
                 plate=None,
                 pieces=pieces,
                 negative_parts=0,

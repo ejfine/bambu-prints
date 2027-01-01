@@ -13,6 +13,7 @@ readme = "README.md"
 requires-python = ">=3.13.18"
 dependencies = [
     "build123d==0.15.0", # exact pin because releases often rename or remove functions
+    "fonttools>=4.69.1",
     "lxml>=6.2.1", # trimesh needs it to read 3MF files
     "manifold3d>=4.0.0",
     "networkx>=3.7", # trimesh needs it to read 3MF files
