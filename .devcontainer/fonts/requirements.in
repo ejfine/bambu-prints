@@ -1,0 +1,5 @@
+# The two packages that cut one weight out of the Nunito variable font; see install-nunito.sh beside this file.
+# After changing a version here, write requirements.txt again with the command in its first lines, run from the
+# repository's root.
+fonttools==4.69.1
+skia-pathops==0.9.2

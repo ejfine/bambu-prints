@@ -33,6 +33,10 @@ case "${INSTALL_PLAYWRIGHT_BROWSERS:-true}" in
         ;;
 esac
 
+# Nunito ExtraBold, a rounded font for text on parts. A failed install only gets reported, because it must not stop the
+# container from being created.
+bash .devcontainer/fonts/install-nunito.sh || echo "Nunito was not installed. To install it later: bash .devcontainer/fonts/install-nunito.sh"
+
 # ============== WARNING ==============================================================================
 # File is managed by copier template: gh:LabAutomationAndScreening/copier-base-template.git
 # See .config/.copier-managed-files.json for details.

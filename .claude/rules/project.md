@@ -48,7 +48,10 @@ gaps as they will be printed with `uv run python -m bambu_prints.check_model`. G
 and write the file that Bambu Studio opens for it, with `uv run python -m bambu_prints.job_file`. Find designs on
 MakerWorld, with their pictures, ratings and P2S print times, with `uv run python -m bambu_prints.makerworld`. It opens
 the site in Chromium, which is downloaded when the container is created unless `INSTALL_PLAYWRIGHT_BROWSERS` is `0` or
-`false`. Downloaded and finished models live in
+`false`. Two fonts are installed for text on parts: DejaVu Sans Bold at
+`/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf`, and the rounded Nunito ExtraBold at
+`~/.local/share/fonts/nunito/Nunito-ExtraBold.ttf`, which `.devcontainer/fonts/install-nunito.sh` puts there when the
+container is created. Downloaded and finished models live in
 `/workspaces/windows-file-mount`, which is a folder on the user's Windows PC. Update this file when a tool or a directory
 for models is added.
 

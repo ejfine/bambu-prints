@@ -5,7 +5,7 @@
 # You are welcome to make changes to this file in your repo if they are custom to your project,
 # but if the change should be shared with other projects, please backport it to the template repo.
 # =====================================================================================================
-# The OpenGL libraries and Bambu Studio's libraries come from Ubuntu's package archive as it was at this time, so that every
+# The OpenGL libraries, Bambu Studio's libraries and the DejaVu font come from Ubuntu's package archive as it was at this time, so that every
 # build gets the same versions. Pinning each version instead would fail the build as soon as Ubuntu replaced one of them.
 # Security updates arrive only when this changes. To change it:
 # 1. Pick a time that has passed, but is later than the release of the devcontainer's base image. Older libraries could clash
@@ -100,6 +100,15 @@ RUN apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
 COPY --from=bambu-studio /opt/bambustudio /opt/bambustudio
 COPY --chmod=755 bambu-studio/bambu_studio_cli.py /usr/local/bin/bambu-studio-cli
 ENV BAMBU_STUDIO_DIR=/opt/bambustudio
+
+# DejaVu Sans Bold, the font for text on parts unless another is asked for. It is named here because it would otherwise be
+# in the image only for as long as some other package brings it. The second font, Nunito, is not in Ubuntu's archive:
+# fonts/install-nunito.sh installs it when the container is created.
+# hadolint ignore=DL3008 # UBUNTU_SNAPSHOT pins it
+RUN apt-get update -y --snapshot "${UBUNTU_SNAPSHOT}" \
+    && apt-get install -y --snapshot "${UBUNTU_SNAPSHOT}" --no-install-recommends fonts-dejavu-core \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 # Create the venv folder and set permissions for anyone to modify---this is necessary to be able to break out the venv folder as a separate docker volume for better performance on Windows hosts
 ARG REPO_NAME=copier-base-template
