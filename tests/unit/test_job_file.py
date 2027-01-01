@@ -54,8 +54,12 @@ OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS = {"outputdir", "slice", "export-3mf"}
 # - Model files become a project with the presets loaded for it: the printer and the process of --load-settings and
 #   the filaments of --load-filaments. Without a filament color given, the project has a single green one, and without
 #   a plate type, one that the P2S does not support. Each model is an object named after its file, printed in the
-#   first filament unless --load-filament-ids says otherwise. The project also holds files that the script has no use
-#   for, of which the stand-in writes one.
+#   first filament unless --load-filament-ids says otherwise, and its mesh is in a file of its own that the object
+#   points at. The project also holds files that the script has no use for, of which the stand-in writes one.
+# - The project lists each plate with the objects on it. An object that there is no room for is on none of them, and
+#   the run ends as if nothing were wrong.
+# - Told to print by object, it places the objects in an order of its own, which for the stand-in is the reverse of the
+#   order given. It goes on describing them in the order given.
 # - An option named after a setting changes that setting. The project then holds the new value, and lists nothing as
 #   changed.
 # - It refuses filament numbers when the first file is a 3MF, a filament number beyond the filaments loaded, a
@@ -67,18 +71,28 @@ OPTIONS_THAT_LEAVE_A_PROJECT_AS_IT_IS = {"outputdir", "slice", "export-3mf"}
 # - When it slices, it prints a line about an invalid T command although nothing is wrong, and the file it exports
 #   holds, for each plate, a note of whether the plate's parts are printed one after the other and, unless a test
 #   says it has nothing to draw with, a picture.
-# Some of what the real one does cannot show up in these tests. It places parts on plates, and one that is too large it
-# leaves beside every plate; the stand-in places nothing. It refuses an option or a plate it does not know; the stand-in
-# passes over the one and takes any name for the other. It fails on two filaments of one color, and the stand-in does
-# not.
-# What a plate takes is beyond a stand-in, so a test tells it, in a file beside its own program, which plates to
-# report or how to fail at slicing. In another file there it keeps every call: the arguments, the fingerprint of a
-# project it was given, the pictures it drew, and the files in the project it exported.
+# Some of what the real one does cannot show up in these tests. It reads the models it is given; the stand-in does not,
+# so every mesh in its project is the same small one, and it keeps each model as it was given it in a file of its own
+# beside them. It refuses an option or a plate it does not know; the stand-in passes over the one and takes any name
+# for the other. It fails on two filaments of one color, and the stand-in does not.
+# What a plate takes and holds is beyond a stand-in, so a test tells it, in a file beside its own program, which plates
+# to report or how to fail at slicing, and which of the models have no room, by their positions. It puts all others on
+# plate 1. In another file there it keeps every call: the arguments, the fingerprint of a project it was given, the
+# pictures it drew, and the files in the project it exported.
 STAND_IN_FOR_SLICER = """
 import hashlib, json, os, pathlib, sys, uuid, zipfile
 from xml.etree import ElementTree as ET
 
 SETTINGS, OBJECTS = "Metadata/project_settings.config", "Metadata/model_settings.config"
+CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+PRODUCTION = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+MODEL = f'<model unit="millimeter" xmlns="{CORE}" xmlns:p="{PRODUCTION}">'
+UNMOVED = "1 0 0 0 1 0 0 0 1 0 0 0"
+CORNERS = ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+VERTICES = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in CORNERS)
+SIDES = ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3))
+TRIANGLES = "".join(f'<triangle v1="{v1}" v2="{v2}" v3="{v3}"/>' for v1, v2, v3 in SIDES)
+MESH = f"<mesh><vertices>{VERTICES}</vertices><triangles>{TRIANGLES}</triangles></mesh>"
 beside = pathlib.Path(__file__).parent
 to_report = json.loads((beside / "to-report.json").read_text())
 options = dict(argument[2:].partition("=")[::2] for argument in sys.argv[1:] if argument.startswith("--"))
@@ -139,13 +153,25 @@ else:
         settings["print_settings_id"] = process["name"]
     settings["filament_settings_id"] = [filament["name"] for filament in filaments]
     settings["different_settings_to_system"] = [""] * (len(filaments) + 2)
-    objects = ""
+    objects, objects_on_plate, resources, items = "", "", "", []
     files = {}
     for position, (path, number) in enumerate(zip(given, numbers, strict=True), 1):
+        mesh_id, object_id, mesh_file = 2 * position - 1, 2 * position, f"3D/Objects/object_{position}.model"
         name, filament = f'<metadata key="name" value="{os.path.basename(path)}"/>', f'<metadata key="extruder" value="{number}"/>'
-        objects += f"<object>{name}{filament}</object>"
-        files[f"3D/Objects/object_{position}.model"] = pathlib.Path(path).read_bytes()
-    files[OBJECTS] = f"<config>{objects}</config>".encode()
+        objects += f'<object id="{object_id}">{name}{filament}<part id="{mesh_id}" subtype="normal_part"/></object>'
+        if position not in to_report["positions_without_room"]:
+            objects_on_plate += f'<model_instance><metadata key="object_id" value="{object_id}"/></model_instance>'
+        component = f'<component p:path="/{mesh_file}" objectid="{mesh_id}" transform="{UNMOVED}"/>'
+        resources += f'<object id="{object_id}"><components>{component}</components></object>'
+        items.append(f'<item objectid="{object_id}" transform="{UNMOVED}"/>')
+        files[mesh_file] = f'{MODEL}<resources><object id="{mesh_id}">{MESH}</object></resources></model>'.encode()
+        files[f"Metadata/given_{position}.stl"] = pathlib.Path(path).read_bytes()
+    if options.get("print-sequence") == "by object":
+        items.reverse()
+    build = f"<build>{''.join(items)}</build>"
+    files["3D/3dmodel.model"] = f"{MODEL}<resources>{resources}</resources>{build}</model>".encode()
+    plate = f'<plate><metadata key="plater_id" value="1"/>{objects_on_plate}</plate>'
+    files[OBJECTS] = f"<config>{objects}{plate}</config>".encode()
     files[f"Metadata/{uuid.uuid4()}.config"] = os.urandom(16)
 for machine in machines:
     settings["printer_settings_id"] = machine["name"]
@@ -261,7 +287,7 @@ def _write_3mf_of_a_box(sizes: list[int], *, path: Path) -> None:
 
 def _model_given_to_slicer(project_path: Path, *, position: int) -> bytes:
     # the stand-in keeps each model as it was given it, where the real slicer keeps the mesh that it read from it
-    return files_of(project_path)[f"3D/Objects/object_{position}.model"]
+    return files_of(project_path)[f"Metadata/given_{position}.stl"]
 
 
 def _mesh_of_stl(content: bytes) -> trimesh.Trimesh:
@@ -366,10 +392,15 @@ class _WithSlicerStoodIn:
         self._install_preset(STANDARD_PROCESS_PRESET, type="process", name=self.process_name, **self.process_settings)
 
     def _slicer_will_report(
-        self, *plates: SlicerData, draws_pictures: bool = True, error: str = ERROR_OF_A_RUN_THAT_WORKED
+        self,
+        *plates: SlicerData,
+        positions_without_room: Sequence[int] = (),
+        draws_pictures: bool = True,
+        error: str = ERROR_OF_A_RUN_THAT_WORKED,
     ) -> None:
         to_report = {
             "plates": plates,
+            "positions_without_room": positions_without_room,
             "draws_pictures": draws_pictures,
             "error_of_a_run_with_status_0": error,
             "slicing_fails": None,
@@ -390,6 +421,7 @@ class _WithSlicerStoodIn:
         }
         to_report: SlicerData = {
             "plates": [],
+            "positions_without_room": [],
             "draws_pictures": True,
             "error_of_a_run_with_status_0": ERROR_OF_A_RUN_THAT_WORKED,
             "slicing_fails": failure,
@@ -414,6 +446,16 @@ class _WithSlicerStoodIn:
         model_path = self.folder / f"{uuid.uuid4()}.stl"
         _ = model_path.write_bytes(uuid.uuid4().bytes)
         return PartGiven(model_path, color)
+
+    def _stl_parts_of_one_name(self, count: int) -> list[PartGiven]:
+        name = f"{uuid.uuid4()}.stl"
+        parts: list[PartGiven] = []
+        for color in _colors_that_differ(count):
+            model_path = self.folder / str(uuid.uuid4()) / name
+            model_path.parent.mkdir()
+            _ = model_path.write_bytes(uuid.uuid4().bytes)
+            parts.append(PartGiven(model_path, color))
+        return parts
 
     def _run(self, *arguments: str) -> list[PlateReported]:
         _ = self.mocker.patch.object(sys, "argv", [MODULE, *arguments])
@@ -713,6 +755,63 @@ class TestWhenPartsRun(_WithSlicerStoodIn):
 
         assert self._slicer_calls() == []
 
+    def test_Given_slicer_has_no_room_for_the_second_of_two_parts__Then_refused_by_that_position_and_the_path_given_and_the_first_not_named_and_nothing_sliced_and_no_advice_to_print_by_layer(
+        self,
+    ):
+        with_room, without_room = self._stl_part(), self._stl_part()
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[2])
+
+        with pytest.raises(SystemExit, match=rf"\b2\b.*{re.escape(str(without_room.model_path))}") as exit_info:
+            _ = self._parts_run(with_room, without_room)
+
+        message = str(exit_info.value.code)
+        runs_that_sliced = [call for call in self._slicer_calls() if "slice" in call.options]
+
+        assert with_room.model_path.stem not in message
+        assert runs_that_sliced == []
+        assert "by layer" not in message  # which is how they were to be printed already
+
+    def test_Given_slicer_has_no_room_for_the_first_of_two_parts__When_printing_by_object_asked_for__Then_refused_by_that_position_and_the_path_given_with_advice_to_print_by_layer(
+        self,
+    ):
+        without_room, with_room = self._stl_part(), self._stl_part()
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[1])
+
+        with pytest.raises(SystemExit, match=rf"\b1\b.*{re.escape(str(without_room.model_path))}") as exit_info:
+            _ = self._parts_run(without_room, with_room, options=["--by-object"])
+
+        assert "by layer" in str(exit_info.value.code)
+
+    def test_Given_slicer_has_no_room_for_the_first_and_the_last_of_three_parts__Then_refused_by_the_positions_and_the_paths_of_both(
+        self,
+    ):
+        first, second, last = self._stl_part(), self._stl_part(), self._stl_part()
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[1, 3])
+        both_named = rf"\b1\b.*{re.escape(str(first.model_path))}\n.*\b3\b.*{re.escape(str(last.model_path))}"
+
+        with pytest.raises(SystemExit, match=both_named):
+            _ = self._parts_run(first, second, last)
+
+    def test_Given_slicer_has_no_room_for_two_parts_that_are_files_of_one_name_in_two_folders__Then_refused_by_the_positions_and_the_paths_of_both(
+        self,
+    ):
+        first, second = self._stl_parts_of_one_name(2)
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[1, 2])
+        both_named = rf"\b1\b.*{re.escape(str(first.model_path))}\n.*\b2\b.*{re.escape(str(second.model_path))}"
+
+        with pytest.raises(SystemExit, match=both_named):
+            _ = self._parts_run(first, second)
+
+    def test_Given_slicer_has_no_room_for_two_of_three_parts_that_are_files_of_one_name__Then_refused_by_no_more_than_how_many_and_that_name(
+        self,
+    ):
+        parts = self._stl_parts_of_one_name(3)
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[1, 3])
+        how_many_and_the_name = rf":\n2 of the 3 .*{re.escape(parts[0].model_path.stem)}$"
+
+        with pytest.raises(SystemExit, match=how_many_and_the_name):
+            _ = self._parts_run(*parts)
+
 
 class TestWhenPartsRunWithJobFileToWrite(_WithSlicerStoodIn):
     def _parts_run_to_write_job(self, *parts: PartGiven, options: Sequence[str] = ()) -> list[PlateReported]:
@@ -846,6 +945,17 @@ class TestWhenPartsRunWithJobFileToWrite(_WithSlicerStoodIn):
         projects_given_to_slice = [call.fingerprint for call in self._slicer_calls() if "slice" in call.options]
 
         assert len(projects_given_to_slice) == 1  # so there was a job file to write by the time slicing failed
+        assert list(self.job_folder.iterdir()) == []
+
+    def test_Given_slicer_has_no_room_for_a_part__Then_refused_and_nothing_is_written_in_the_folder_the_job_file_was_to_go_in(
+        self,
+    ):
+        with_room, without_room = self._stl_part(), self._stl_part()
+        self._slicer_will_report(_plate_sliced(), positions_without_room=[2])
+
+        with pytest.raises(SystemExit, match=re.escape(str(without_room.model_path))):
+            _ = self._parts_run_to_write_job(with_room, without_room)
+
         assert list(self.job_folder.iterdir()) == []
 
     def test_Given_folder_for_the_job_file_and_its_parent_do_not_exist_yet__Then_folder_made_and_job_file_and_picture_written_in_it(

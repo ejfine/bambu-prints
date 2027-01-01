@@ -6,10 +6,14 @@ of its filament, written as a number sign and six hexadecimal digits, like '#FF6
 which takes an unquoted number sign for the start of a comment and drops the rest of the line. Parts given the same
 color, in upper or lower case, share a filament, and the filaments are numbered in the order their colors first appear.
 Every filament is Bambu PLA Basic, and the process is 0.20 mm Standard. A 3MF part is read as model_as_printed reads it
-and becomes one object, named after its file. Parts that do not fit on one plate are spread over several.
+and becomes one object, named after its file. Parts that do not fit on one plate together are spread over several. A
+part that the slicer finds no room for on any plate has the job refused before any slicing, with the place of that part
+among those given and its file.
 
 - `--by-object` prints the parts one after the other, with the prime tower off, instead of layer by layer. The slicer
   then chooses their order itself: in every trial it printed the lowest part first, whatever order they were given in.
+  It also keeps the parts far apart, so a wide part that has room by layer can have none by object: a square of 160 mm
+  had none as soon as a small cube was printed with it.
 - `--plate NAME` names the build plate when it is not the Textured PEI Plate.
 - `--write JOB.3mf` also saves the job as a project for Bambu Studio to open, and the slicer's picture of each plate
   beside it, as JOB-plate-1.png. The numbers printed are then those of that very file, and nothing is saved when the
@@ -174,6 +178,21 @@ class _NothingPrintableError(SystemExit):
         super().__init__(f"{model_path} holds nothing that could be printed: no body in it encloses a volume.")
 
 
+class _NoRoomError(SystemExit):
+    def __init__(self, without_room: list[str], *, by_object: bool) -> None:
+        names = "\n".join(without_room)
+        explanation = (
+            "The slicer finds no room on any plate for the parts named below. Make them smaller, or cut them into "
+            "pieces that fit on the printer's bed."
+        )
+        if by_object:
+            explanation = (
+                "Printed by object, parts have to stand far apart, and that leaves no room on any plate for those "
+                "named below. Print by layer instead, without --by-object, or give each of them a job of its own."
+            )
+        super().__init__(f"{explanation} No room for:\n{names}")
+
+
 class _IncompleteProjectError(SystemExit):
     def __init__(self, project_path: Path) -> None:
         super().__init__(
@@ -258,11 +277,12 @@ def _as_stl(model: str, *, folder: Path) -> Path:
     return stl_path
 
 
-def _export_project(parts: list[list[str]], *, plate: str, changed_settings: dict[str, str], folder: Path) -> Path:
-    models = [_as_stl(model, folder=folder) for model, _ in parts]
+def _export_project(
+    models: list[Path], *, colors_given: list[str], plate: str, changed_settings: dict[str, str], folder: Path
+) -> Path:
     # The slicer merges two filaments of one color and then fails or crashes, so parts of one color share a filament.
     # It takes one color written in upper and in lower case for two, and would change filament between them.
-    colors_of_models = [color.upper() for _, color in parts]
+    colors_of_models = [color.upper() for color in colors_given]
     colors = list(dict.fromkeys(colors_of_models))
     filaments_of_models = [str(colors.index(color) + 1) for color in colors_of_models]
     exported_path = folder / "exported.3mf"
@@ -374,6 +394,32 @@ def _check_job_can_be_written(kept_path: Path, *, parts: list[list[str]]) -> Non
         raise _EarlierJobError(earlier_paths)
 
 
+def _check_every_part_is_on_a_plate(
+    exported_path: Path, *, names: list[str], parts: list[list[str]], by_object: bool
+) -> None:
+    """Refuse the job if the slicer left a part beside its plates, which it does without any message.
+
+    The parts that were left out are looked for by the names of the files that the slicer was handed, which it names
+    its objects after, because it rearranges the objects when it prints them one after the other. The project does not
+    say which of several files of one name an object was made from, so when only some of those have no room, the message
+    says how many instead of which.
+    """
+    names_without_room = [part.name for part in model_as_printed.read_parts(str(exported_path)) if part.plate is None]
+    if len(names_without_room) == 0:
+        return
+    without_room: list[str] = []
+    for position, (name, (model, _)) in enumerate(zip(names, parts, strict=True), 1):
+        if name not in names_without_room:
+            continue
+        if names_without_room.count(name) == names.count(name):
+            without_room.append(f"part {position}: {model}")
+        else:
+            without_room.append(
+                f"{names_without_room.count(name)} of the {names.count(name)} files named {Path(name).stem}"
+            )
+    raise _NoRoomError(list(dict.fromkeys(without_room)), by_object=by_object)
+
+
 def _slice_parts(
     parts: list[list[str]], *, by_object: bool, plate: str, kept_path: Path | None, folder: Path
 ) -> list[dict[str, object]]:
@@ -385,7 +431,17 @@ def _slice_parts(
     changed_settings: dict[str, str] = {}
     if by_object:
         changed_settings = SETTINGS_TO_PRINT_BY_OBJECT
-    exported_path = _export_project(parts, plate=plate, changed_settings=changed_settings, folder=folder)
+    models = [_as_stl(model, folder=folder) for model, _ in parts]
+    exported_path = _export_project(
+        models,
+        colors_given=[color for _, color in parts],
+        plate=plate,
+        changed_settings=changed_settings,
+        folder=folder,
+    )
+    _check_every_part_is_on_a_plate(
+        exported_path, names=[model_path.name for model_path in models], parts=parts, by_object=by_object
+    )
     job_path = folder / "job.3mf"
     _write_job(job_path, exported_path=exported_path, changed_settings=changed_settings)
     plates = _slice(job_path, folder=folder)
