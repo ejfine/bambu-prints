@@ -28,6 +28,9 @@ How to make it print well:
 - Depth: about 0.8 mm for words and drawings meant to be seen, 0.6 mm for something hidden.
 - Letter height: bold letters at least 5 to 6 mm tall for a name that should be readable. Letters around 3 mm come
   out faint, which suits a secret and nothing else.
+- Font: a plain bold one (DejaVu Sans Bold) or a rounded one (Nunito ExtraBold). At 5 mm the strokes of both are
+  thick enough to print, so the choice is one of looks: show the words in each and let the user pick. Use the plain
+  one when they have no preference.
 - Check the picture from the side the words are read from. Text placed on an underside is easy to get mirrored, and
   text can land in a hollow where it cuts nothing useful, while every number still looks fine.
 

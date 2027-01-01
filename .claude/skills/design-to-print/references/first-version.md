@@ -20,7 +20,8 @@ Model sites do not hand files to this session, so the user downloads and you tak
    note with the page's address, the designer and the license.
 5. Look at what you got: `uv run python -m bambu_prints.check_model <file>` for sizes and pieces, then a picture.
    Compare with what the page promised. A file can hold several plates or versions, and the one they wanted may be
-   one of many. Read the check with the design in mind. A jointed toy is meant to be several pieces with small gaps
+   one of many: the check says which plate each part is on, and the preview draws a single plate with `--plate`.
+   Read the check with the design in mind. A jointed toy is meant to be several pieces with small gaps
    between them, and many are stored as one solid body plus cutter shapes that Bambu Studio cuts away when
    slicing, so the plain shape in the file is not what gets printed; the check reports the pieces and gaps after
    those cuts.
@@ -58,8 +59,8 @@ change after a test print is one number. The modeling file has a worked example 
 
 Send the picture with the size in millimeters and inches, something to compare it to, the print time and the grams
 of filament. For several parts, show them together the way they will sit when assembled, and say which part is
-which color; the preview draws everything in one color, and the slicer's plate picture (see the slicing file) shows
-real colors once parts are laid out.
+which color. The preview draws one file, in the user's own colors when you give them with `--colors`, and the slicer's
+plate picture (see the slicing file) shows several parts laid out together, each in its color.
 
 When the time is longer than they expected, say what would shorten it. Size is the big lever: at 80% of its size
 a part needs only about 60% of the filament, and a long print shortens by nearly as much. Slice the smaller version

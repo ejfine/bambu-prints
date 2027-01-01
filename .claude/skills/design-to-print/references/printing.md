@@ -31,6 +31,17 @@ Give these as numbered steps, with the names exactly as below:
 Telling them the expected numbers lets them see for themselves whether it is right. The screenshot is for you: it
 saves them typing, and it shows things they would not think to mention.
 
+What Bambu Studio may show when the file opens:
+
+- **A star in the window's title**, the mark of a changed project. A download that was switched to the P2S shows it
+  right after opening, which is expected.
+- **A warning triangle about non-manifold or open edges, with an offer to repair.** Some downloads carry such edges:
+  a jointed one with 62 open edges sliced correctly as it was. They leave the repair alone unless slicing fails.
+- **Sync Printer Information**, a question whether to adapt the file's settings to the connected printer. It comes up
+  for a file made for another printer, which a file in the `print` folder should not be, so check that they opened the
+  right one. If they did, they click **Cancel** and pick the P2S by hand, which is known to work. **Adapt Settings**
+  has not been tried.
+
 ## 3. Compare before anything prints
 
 Your own slice of the same file is the reference. From their screenshot, check:
@@ -42,14 +53,19 @@ Your own slice of the same file is the reference. From their screenshot, check:
 | Number of filament changes | The same |
 | Print sequence, parts on the plate, colors | The same |
 
-They print only when this matches, or when you understand the difference and it does not matter. The mismatches
+A download that was switched to the P2S and has many filament changes can show several percent more grams than your
+slice, because Bambu Studio works out the purge between filaments again by itself; one with 18 changes showed 22.63 g
+instead of 21.22 g. That is fine as long as the time and the number of filament changes match. Tell the user to expect
+it when you give them the numbers.
+
+They print only when all of it matches, or when you understand the difference and it does not matter. The mismatches
 that have happened, and what fixes each:
 
 - **Hours longer, with hundreds of filament changes, on a job planned *By object*.** Bambu Studio is printing it
-  layer by layer. A job file written by `bambu_prints.job_file` should no longer cause this, because it lists the
-  setting in the form that Bambu Studio keeps. A file written with the slicer's own command loses the setting on the
-  way, and the setting can also have been changed after the file was opened. In the process settings, open the
-  **Others** tab, set **Print sequence** to **By object** and untick **Enable** under **Prime tower**. Slice again.
+  layer by layer. A job file written by `bambu_prints.job_file` keeps the setting, but one written with the slicer's
+  own command loses it on the way, and the setting can also have been changed after the file was opened. In the
+  process settings, open the **Others** tab, set **Print sequence** to **By object** and untick **Enable** under
+  **Prime tower**. Slice again.
 - **The opposite: a job planned *By layer* shows *By object*.** The last job's setting was left behind, and the
   head could hit a tall part. Same place: **Print sequence** back to **By layer**, and **Prime tower** enabled if
   the job has more than one color. Slice again.

@@ -13,7 +13,7 @@ uv run python -m bambu_prints.job_file parts --part <first file> '#FF6A13' --par
 ```
 
 - **Quote the color.** Without the quotes the shell takes everything from the number sign on for a comment and drops
-  it. A color is always a number sign and six digits or letters; a word like `orange` is refused.
+  it. A color is always a number sign and six hexadecimal digits; a word like `orange` is refused.
 - **Parts of one color share a filament**, so give them exactly the same color. The printer holds four spools, and
   the tool does not stop you at a fifth color.
 - **`--by-object` prints the parts one after the other**, with the prime tower off and room for the print head around
@@ -92,8 +92,10 @@ the slicer refuses it there.
 
 **A file that is refused as not a complete project** looks like one but was written by some other tool, without the
 settings the slicer needs. Tell the user: open it in Bambu Studio, choose **File**, **Save Project As**, and save it
-in the downloads folder under a new name. Then work from the saved copy. A plain model without colors or settings,
-such as a part made here, gives the same message; it is no project, so slice it with `parts`.
+in the downloads folder under a new name. If Bambu Studio asks on opening whether to adapt the settings to the
+connected printer, they click **Cancel**, because the switch above does that. Then work from the saved copy. A plain
+model without colors or settings, such as a part made here, gives the same message; it is no project, so slice it with
+`parts`.
 
 The tool only gives the numbers of a project. To make a job file of one:
 
@@ -182,8 +184,15 @@ Tested by opening files from this slicer in Bambu Studio on Windows:
 - A changed process setting arrives only when the project also lists it as changed from the preset. A project that
   listed *By object* and the prime tower that way kept both; one that did not opened as *By layer* with the tower on.
   The tool lists them in the form that worked.
+- A job file that the tool wrote with `--by-object`, two parts with one filament change, kept both settings and came
+  out with the time, changes and grams that the tool had said.
+- A download made for another printer and switched to the P2S opened ready to slice, with the P2S, its process and both
+  filaments. So do the switch here instead of leaving it to the user.
+- Bambu Studio works out the purge volumes between filaments again by itself, as its window **Purging volumes for
+  filament change** says, unless that is turned off in its preferences. The tool slices with the volumes in the file.
+  So a switched download with many filament changes takes more grams there than the tool says, in the same time. Whether
+  a job file written from parts does too when it has many changes is not known yet.
 - A file that is already sliced is no shortcut: it opens as an ordinary project that still has to be sliced.
 
-No file written by the tool itself, and no switched download, has been opened on the desktop yet. So the comparison
-in the printing file stays: the user slices and compares with your numbers before anything prints, and that file says
-what to click when a setting did not arrive.
+The user still compares their slice with your numbers before anything prints. The printing file says how close the two
+have to be, and what to click when something differs.

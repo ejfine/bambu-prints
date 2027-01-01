@@ -34,12 +34,13 @@ NAME = "ROBIN"
 LETTER_HEIGHT = 12.0  # of a capital letter
 ENGRAVING_DEPTH = 0.8
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_STYLE = FontStyle.BOLD
 
 plate = Box(LENGTH, WIDTH, THICKNESS)
 plate = fillet(plate.edges().filter_by(Axis.Z), CORNER_RADIUS)
 plate = fillet(plate.edges().group_by(Axis.Z)[-1], TOP_EDGE_RADIUS)
-capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FontStyle.BOLD).bounding_box().size.Y
-text = Text(NAME, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FontStyle.BOLD)
+capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FONT_STYLE).bounding_box().size.Y
+text = Text(NAME, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FONT_STYLE)
 assert str(text.font_path) == FONT_PATH, f"font not found, got {text.font_path}"
 tag = plate - extrude(Plane.XY.offset(THICKNESS / 2) * text, -ENGRAVING_DEPTH)
 
@@ -60,6 +61,10 @@ Run it with `uv run python <the script>`. What the example is there to show:
 - **The font is given as a file and checked.** When the file is not found, build123d quietly uses another installed
   font, and the letters come out in a style and width nobody chose. The assert turns that into an error. It does
   not catch a character that the font lacks, which becomes a box, so look for those in the picture.
+- **The rounded font, Nunito ExtraBold, takes two other values**, in this script and in the next one:
+  `FONT_PATH = str(Path.home() / ".local/share/fonts/nunito/Nunito-ExtraBold.ttf")` and
+  `FONT_STYLE = FontStyle.REGULAR`. The file calls its only weight regular, so with `BOLD` the assert stops the
+  script.
 - **The file is written by `Mesher`.** build123d's plain STL export has produced triangles with no area, which made
   a sound part look broken to every later check.
 - **Edges are rounded as part of the shape**, not left for later.
@@ -82,13 +87,14 @@ LETTER_HEIGHT = 5.0  # of a capital letter
 ENGRAVING_DEPTH = 0.8
 OVERSHOOT = 1.0  # the cutter sticks out of the face by this much, so the cut never ends exactly on the surface
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_STYLE = FontStyle.BOLD
 
 source_path, target_path = Path(sys.argv[1]), Path(sys.argv[2])
 mesh = trimesh.load(source_path, force="mesh")
 assert mesh.is_watertight, "repair the mesh first: a cut needs a closed solid"
 
-capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FontStyle.BOLD).bounding_box().size.Y
-text = Text(WORD, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FontStyle.BOLD)
+capital_height = Text("H", 1, font_path=FONT_PATH, font_style=FONT_STYLE).bounding_box().size.Y
+text = Text(WORD, LETTER_HEIGHT / capital_height, font_path=FONT_PATH, font_style=FONT_STYLE)
 assert str(text.font_path) == FONT_PATH, f"font not found, got {text.font_path}"
 vertices, triangles = extrude(text, ENGRAVING_DEPTH + OVERSHOOT).tessellate(0.01)
 cutter = trimesh.Trimesh(vertices=[tuple(vertex) for vertex in vertices], faces=triangles)
@@ -124,7 +130,20 @@ uv run python -m bambu_prints.render_preview <model file> <picture.png>
 uv run python -m bambu_prints.render_preview <model file> <picture.png> --view top
 ```
 
-The picture shows four sides at once, or one side larger with `--view front`, `back`, `top` or `bottom`.
+The picture shows four sides at once, or one side larger with `--view front`, `back`, `top` or `bottom`. A project is
+drawn in the colors of its filaments, and a file that names no filaments, such as a part made here, in one neutral
+color. Two more options, which go together with each other and with `--view`:
+
+- **`--colors "#FF6A13,#0A2989"`** draws the first filament, the second and so on in these colors, to show a design in
+  the colors the user has. Quote the list, and put nothing but a comma between two colors. A filament past the end of
+  the list keeps the color it had.
+- **`--plate 2`** draws one plate of a project that has several. Without it all plates are drawn side by side, and
+  each comes out small.
+
+When a project names filaments without giving their colors, the tool picks a color for each and says so in one line
+among the warnings: `This file gives no color for these filaments, so they are drawn in stand-in colors: 1, 3, 4.` That
+picture shows where the colors change, not what they are. Draw it again with a color for each of those filaments before
+the user sees it, or tell them that the colors are made up.
 
 The check describes each part as it will be printed, which for a file from Bambu Studio is not the plain shape
 stored in it. It prints one entry per part:
@@ -132,11 +151,12 @@ stored in it. It prints one entry per part:
 | Field | What it tells you |
 |---|---|
 | `name` | The name Bambu Studio shows for the part, or the file's own name for it |
+| `plate` | The plate of the project that the part is on; empty when the file has no plates |
 | `size_mm`, `size_inches` | Its size along x, y and z as it is placed |
 | `fits_printer` | No size over 256 mm |
-| `closed_solid` | Every piece is a closed surface. A part made here that is not closed has a modeling mistake |
-| `pieces` | How many separate bodies the part is |
-| `smallest_gap_mm` | The narrowest gap between two of its pieces; empty for a part in one piece |
+| `closed_solid` | Every piece is a closed surface. A part made here that is not closed has a modeling mistake, and bodies that touch in it can be counted as separate pieces |
+| `pieces` | How many pieces come off the plate. Bodies that overlap or meet over an area print as one, so a base with raised letters is one piece. 0 means that nothing in the part can be printed |
+| `smallest_gap_mm` | The narrowest gap between two of its pieces; empty for a part in one piece or not closed. 0.0 means that they meet only along an edge or at a corner, so make them overlap if they belong together |
 | `pieces_off_the_bottom` | Pieces whose lowest point is above the part's lowest point, so they would start printing in mid-air |
 | `negative_parts` | How many cutter shapes Bambu Studio subtracts from the part when slicing; the check has already cut them away |
 | `fragments` | Stray scraps of surface with no volume, which are ignored. Many downloads carry some, and they do no harm |
